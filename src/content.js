@@ -55,13 +55,21 @@
     const state = reply ? 'available' : (complete && !languages ? 'restricted' : 'unknown');
     return {state, photoLinks, buttons};
   }
-  function setMark(host, img = null, excluded = false) {
+  function setMark(host, img = null, state = 'restricted') {
     if (!host?.isConnected) return;
     let span = marked.get(host);
     if (!span?.isConnected) {
-      span = document.createElement('span'); span.className = 'ip041-cross';
-
+      span = document.createElement('span');
       span.setAttribute('role','img');
+      if (getComputedStyle(host).position === 'static') host.classList.add('ip041-position');
+      host.append(span); marked.set(host,span);
+    }
+    const cross = state === 'excluded' || state === 'restricted';
+    const cls = cross ? 'ip041-cross' : 'ip041-line';
+    if (span.className !== cls) span.className = cls;
+    span.dataset.state = state;
+    if (!cross && span.firstChild) span.replaceChildren();
+    if (cross && !span.firstChild) {
       const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
       svg.setAttribute('viewBox','0 0 100 100'); svg.setAttribute('preserveAspectRatio','none');
       svg.setAttribute('aria-hidden','true');
@@ -71,11 +79,15 @@
         p.setAttribute('stroke-linecap','round'); p.setAttribute('fill','none'); svg.append(p);
       }
       span.append(svg);
-      if (getComputedStyle(host).position === 'static') host.classList.add('ip041-position');
-      host.append(span); marked.set(host,span);
     }
-    span.title = excluded ? 'Not found under your current search preferences' :
-      'Likely messaging restricted (reply controls absent)';
+    span.title = {
+      excluded:'Not found under your current search preferences',
+      restricted:'Likely messaging restricted (reply controls absent)',
+      pending:'Unchecked or inconclusive',
+      found:'Found in search. Messaging permission unknown.',
+      available:'Profile reply controls found',
+      both:'Found in search and profile reply controls found'
+    }[state];
     span.setAttribute('aria-label',span.title);
     if (img) {
       const a = host.getBoundingClientRect(), b = img.getBoundingClientRect();
@@ -157,9 +169,20 @@
   function searchResult(root, name, base) {
     const found = [...root.querySelectorAll('a[href]')].some(a =>
       nameOf(urlFor(a.getAttribute('href'), base)) === name);
+    // A non-semantic title needs the matching empty-state explanation beside it.
+    const normalize = el => el.textContent.trim().replace(/\s+/g,' ').toLowerCase().replace('’',"'");
     const missing = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
-      .map(h => h.textContent.trim().replace(/\s+/g,' ').toLowerCase().replace('’',"'"))
+      .map(normalize)
       .filter(text => text.startsWith("can't find @"));
+    for (const el of root.querySelectorAll('div,span,p,strong')) {
+      if (!el.firstElementChild && el.parentElement &&
+          !el.closest('script,style,[hidden],textarea,nav,aside') &&
+          normalize(el).startsWith("can't find @") &&
+          [...el.parentElement.children].some(sibling =>
+            normalize(sibling) === 'no results found. try changing your search filters.')) {
+        missing.push(normalize(el));
+      }
+    }
     if (missing.length) {
       if (found || missing.some(text => text !== "can't find @" + name)) return null;
       return {state:'excluded'};
@@ -169,7 +192,7 @@
 
   async function check(items) {
     if (!ready || busy || stopped || document.hidden || count >= 30 || wake) return;
-    const methods = mode === 'both' ? ['search','profile'] : [mode];
+    const methods = mode === 'both' ? ['profile','search'] : [mode];
     const prefix = method => method === 'search' ? 'search:' : '';
     const pending = name => methods.find(method => {
       const key = prefix(method) + name;
@@ -187,7 +210,7 @@
     const current = route, viewer = account;
     const validPage = () => version === revision && location.href === current && viewer === self() && route === current;
     busy = true;
-    let timeout;
+    let timeout, stage = 'request scheduling';
     try {
       const claim = await message('claim', {name,...source});
       if (!validPage()) return;
@@ -212,6 +235,7 @@
         url.searchParams.set('page','1');
         url.searchParams.set('username',card.path);
       } else if (nameOf(url) !== name || url.origin !== location.origin) throw Error();
+      stage = 'request or response validation';
       const response = await fetch(url.href, {method:'GET', mode:'same-origin',
         credentials:'same-origin', redirect:'error', signal:active.signal});
       if (!response.ok || response.url !== url.href ||
@@ -220,17 +244,23 @@
       if (!validPage()) return;
       const template = document.createElement('template');
       template.innerHTML = html;
+      stage = 'account verification';
       const root = template.content;
       if (root.querySelector('meta[name="username"]')?.content.toLowerCase() !== viewer ||
           root.querySelector('meta[name="user-id"]')?.content !== document.querySelector('meta[name="user-id"]')?.content)
         throw Error();
+      stage = search ? 'unrecognized search results' : 'unrecognized profile';
       const result = search ? searchResult(root, name, url.href) : profile(root, name, url.href);
       if (!result) throw Error();
+      stage = 'session storage';
       const saved = await message('observe', {name, ...source, state:result.state, time:claim.start});
       if (!saved) throw Error();
       if (validPage()) refresh();
     } catch {
-      if (validPage()) stopped = true;
+      if (validPage()) {
+        stopped = true;
+        console.warn('[Revealer] Checks stopped:', method, stage);
+      }
     } finally {
       clearTimeout(timeout);
       active = null;
@@ -244,9 +274,14 @@
     const token = ++generation;
 
     clearTimeout(expiryTimer);
-    if (!account || !listing() || !/^\d+$/.test(document.querySelector('meta[name="user-id"]')?.content || '')) return;
+    if (!listing()) return;
+    if (!account || !/^\d+$/.test(document.querySelector('meta[name="user-id"]')?.content || '')) {
+      console.warn('[Revealer] Missing viewer metadata. Listing checks unavailable.');
+      return;
+    }
     message('lookup').then(data => {
-      if (token !== generation || !data) return;
+      if (token !== generation) return;
+      if (!data) return console.warn('[Revealer] Session lookup unavailable');
       const {entries} = data;
       mode = data.mode;
       ready = true;
@@ -279,9 +314,15 @@
     const name = nameOf(urlFor(route));
     const full = profile(document, name, route);
     if (full) {
+      if (!account && !observed) {
+        observed = 'local';
+        console.warn('[Revealer] Missing viewer name. Profile detection is local only.');
+      }
       if (account && observed !== full.state) {
         observed = full.state;
-        message('observe', {name, state:full.state, time:Date.now()});
+        message('observe', {name, state:full.state, time:Date.now()}).then(saved => {
+          if (!saved) console.warn('[Revealer] Profile observation could not be saved');
+        });
       }
       if (full.state === 'restricted') {
         for (const el of [...full.photoLinks,...full.buttons]) {
@@ -297,10 +338,19 @@
         const hit = results.get('search:' + card.name);
         const excluded = (mode === 'search' || mode === 'both') &&
           hit?.state === 'excluded' && hit.expires > Date.now();
-        if (excluded || (mode !== 'search' && record?.state === 'restricted' && record.expires > Date.now())) {
-          keep.add(card.host);
-          setMark(card.host, card.img, excluded);
+        const now = Date.now();
+        const profileState = record?.expires > now ? record.state : 'unknown';
+        const found = hit?.state === 'found' && hit.expires > now;
+        let state = 'pending';
+        if (excluded) state = 'excluded';
+        else if (profileState === 'restricted') state = 'restricted';
+        else if (mode === 'search' && found) state = 'found';
+        else if (profileState === 'available') {
+          if (mode === 'both' && found) state = 'both';
+          if (mode === 'profile' || mode === 'passive') state = 'available';
         }
+        keep.add(card.host);
+        setMark(card.host, card.img, state);
       }
     }
     clearMarksExcept(keep);
@@ -310,7 +360,7 @@
   }
   new MutationObserver(records => {
     if (records.some(r => r.type !== 'childList' ||
-        [...r.addedNodes,...r.removedNodes].some(n => !n.classList?.contains('ip041-cross')))) schedule();
+        [...r.addedNodes,...r.removedNodes].some(n => !n.matches?.('.ip041-cross,.ip041-line')))) schedule();
   }).observe(document.documentElement, {
     childList:true, subtree:true, attributes:true, characterData:true,
     attributeFilter:['href','src','srcset','alt','data-src','content','data-anchor-kind','class','id','role','x-ref','data-profile-text','data-react-slot']

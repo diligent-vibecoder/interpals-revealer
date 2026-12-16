@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.1 — experimental automatic branch
+- Show thin yellow and green status lines and retain cached restriction marks across modes.
+- Recognize corroborated empty results outside headings, check profiles first in combined mode and report check failures without identities.
+
 ## 0.6.0 — experimental automatic branch
 - Default to username searches under existing preferences. Mark exact search exclusions independently of messaging restrictions.
 - Add session options for search, profile, combined and passive listing checks. Keep separate observations and a shared request budget.

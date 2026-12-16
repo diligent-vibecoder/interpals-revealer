@@ -264,3 +264,110 @@ test('passive suppresses requests and combined retains independent observations'
   assert.equal(marks(both.w).length,1);
   assert.deepEqual(Array.from(store.data.records,r=>r.state),['available','excluded']);
 });
+test('non-heading exact empty state with corroborating filter text marks listing',async t=>{
+  const a=listing(t,worker(memory('search')),meta+"<main><div>Can't find @sample</div><p>No results found. Try changing your search filters.</p></main>");
+  await wait();await wait();
+  assert.equal(a.calls.length,1);
+  assert.equal(marks(a.w).length,1);
+});
+test('unrecognized search response stops document and manual profile remains independent',async t=>{
+  const send=worker(memory('search'));
+  const a=listing(t,send,meta+'<main></main>');
+  await wait();await wait();
+  a.w.document.querySelector('a').href='/another';
+  const full=page(t,'/Sample',profile,send);
+  await wait();
+  assert.equal(marks(full).length,2);
+  assert.equal(marks(a.w).length,0);
+  assert.equal(a.calls.length,1);
+});
+test('combined checks profile first even when search would fail',async t=>{
+  const a=listing(t,worker(memory('both')),meta+profile);
+  await wait();await wait();
+  assert.equal(a.calls[0][0],origin+'/Sample');
+  assert.equal(marks(a.w).length,1);
+});
+test('uncorroborated ordinary text does not mark a card',async t=>{
+  const a=listing(t,worker(memory('search')),meta+"<main><div>Can't find @sample</div></main>");
+  await wait();await wait();
+  assert.equal(marks(a.w).length,0);
+});
+test('manual profile observation survives return to search-only listing after failed search',async t=>{
+  const store=memory('search'),send=worker(store);
+  const a=listing(t,send,meta+'<main></main>');
+  await wait();await wait();
+  const full=page(t,'/Sample',profile,send);
+  await wait();
+  assert.equal(marks(full).length,2);
+  assert.ok(store.data.records.some(r=>!r.search && r.state==='restricted'));
+  a.w.dispatchEvent(new a.w.Event('focus'));
+  await wait();
+  assert.equal(marks(a.w).length,1);
+  assert.match(marks(a.w)[0].title,/reply controls/);
+  assert.equal(a.calls.length,1);
+  full.document.querySelector('button').dataset.anchorKind='about';
+  await wait();
+  a.w.dispatchEvent(new a.w.Event('focus'));
+  await wait();
+  assert.equal(marks(a.w).length,0);
+});
+test('cached profile restriction survives exact search hit and search filter changes',async t=>{
+  const send=worker(memory('search'));
+  page(t,'/Sample',profile,send);
+  await wait();
+  const a=listing(t,send,meta+'<a href="/Sample">Sample</a>');
+  await wait();await wait();
+  assert.equal(marks(a.w).length,1);
+  assert.match(marks(a.w)[0].title,/reply controls/);
+  assert.equal(a.calls.length,1);
+  assert.match(a.calls[0][0],/app\/search/);
+  page(t,'/app/search?city=example','',send);
+  await wait();
+  a.w.dispatchEvent(new a.w.Event('pageshow'));
+  await wait();
+  assert.equal(marks(a.w).length,1);
+});
+const line = w => w.document.querySelector('.ip041-line');
+test('pending line becomes green on exact search match and resets on card recycling',async t=>{
+  const a=listing(t,worker(memory('search')));
+  let finish;
+  a.w.fetch=async url=>({ok:true,url,headers:{get:()=>'text/html'},text:()=>new Promise(resolve=>{finish=resolve;})});
+  await wait();await wait();
+  assert.equal(line(a.w).dataset.state,'pending');
+  assert.equal(a.w.getComputedStyle(line(a.w)).pointerEvents,'none');
+  assert.equal(line(a.w).style.width,'64px');
+  finish(meta+'<a href="/Sample">Sample</a>');
+  await wait();await wait();
+  assert.equal(line(a.w).dataset.state,'found');
+  assert.match(line(a.w).getAttribute('aria-label'),/Messaging permission unknown/);
+  a.w.document.querySelector('a').href='/another';
+  await wait();
+  assert.equal(line(a.w).dataset.state,'pending');
+  assert.equal(a.w.document.querySelectorAll('.ip041-line').length,1);
+});
+test('passive observation transitions between pending, cross and green with no requests',async t=>{
+  const send=worker(memory('passive')), a=listing(t,send);
+  await wait();
+  assert.equal(line(a.w).dataset.state,'pending');
+  for(const state of ['restricted','available','unknown']){
+    await send({...write,state,time:Date.now()});
+    a.w.dispatchEvent(new a.w.Event('focus'));
+    await wait();
+    const el=a.w.document.querySelector('.ip041-cross,.ip041-line');
+    assert.equal(el.dataset.state,state==='unknown'?'pending':state);
+    assert.equal(el.querySelectorAll('svg').length,state==='restricted'?1:0);
+  }
+  assert.equal(a.calls.length,0);
+});
+test('combined needs both checks for green, inconclusive stays yellow, exclusion replaces line',async t=>{
+  const send=worker(memory('both'));
+  await send({...write,time:Date.now(),state:'available'});
+  const both=listing(t,send,meta+'<a href="/sample">Sample</a>');
+  const unknown=listing(t,worker(memory('search')),meta+'<main></main>');
+  const excluded=listing(t,worker(memory('search')),missing);
+  await wait();await wait();
+  assert.equal(line(both.w).dataset.state,'both');
+  assert.equal(line(unknown.w).dataset.state,'pending');
+  assert.equal(line(excluded.w),null);
+  assert.equal(marks(excluded.w).length,1);
+});
