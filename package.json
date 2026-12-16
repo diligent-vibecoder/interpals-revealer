@@ -1,0 +1,1 @@
+{"name":"interpals-revealer","private":true,"license":"CC0-1.0","scripts":{"test":"node --test"},"devDependencies":{"jsdom":"27.4.0"}}

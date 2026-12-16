@@ -1,0 +1,10 @@
+*.zip
+*.xpi
+dist/
+imports/
+node_modules/
+.env*
+profiles/
+private/
+__pycache__/
+web-ext-artifacts/
