@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Interpals Revealer settings</title>
+<style>
+body { font: 16px/1.6 system-ui; max-width: 40rem; margin: 8vh auto; padding: 1rem; color-scheme: light dark; background: Canvas; color: CanvasText }
+select { font: inherit; padding: .4rem }
+</style>
+<h1>Interpals Revealer</h1>
+<p>InterPals prohibits automated use. Obtain service authorization before use. Searches may affect saved filters. Profile checks may register visits.</p>
+<label for="mode">Listing checks for this browser session</label>
+<select id="mode" disabled>
+<option value="search">Search only (default)</option>
+<option value="profile">Profile only</option>
+<option value="both">Search and profile</option>
+<option value="passive">Passive (no automatic checks)</option>
+</select>
+<p role="status"></p>
+<p>A search X means the username was absent under current filters. A profile X suggests a messaging restriction. Either can mark a card in combined mode. Passive mode reuses profiles you open yourself.</p>
+<p>Reload open InterPals tabs after changing modes. The next browser session starts in search mode.</p>
+<script src="options.js"></script>
+</html>

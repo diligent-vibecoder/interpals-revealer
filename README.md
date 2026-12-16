@@ -1,34 +1,32 @@
-# Interpals Revealer
+# Interpals Revealer 0.6.0 — experimental automatic branch
 
-![A red cross over a synthetic avatar](src/icons/48.png)
+**This branch automatically searches visible usernames by default using your signed-in InterPals session.** Searches may change session filters. Optional profile requests may register visits. [InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use and your account could be restricted. No service authorization has been verified. Obtain [permission](https://www.interpals.net/app/feedback) before use or distribution. For passive operation use [main](https://github.com/diligent-vibecoder/interpals-revealer/tree/main).
 
-Experimental desktop extension for Firefox and Chrome. A red X over the main photo and Message link suggests that a profile may restrict messaging. Links remain usable. Unofficial and unaffiliated with InterPals, Mozilla or Google.
+## What the red X means
 
-On a profile you open, the extension looks for contextual photo or About Me reply buttons. A Languages reply alone leaves the result unknown. If all three are missing on a recognized profile with a real photo, biography and Message link, it marks a possible restriction. Ordinary Message links alone do not establish availability. Layout changes and delayed content can cause mistakes.
+Choose a listing mode in extension options and reload open tabs. The setting lasts for this browser session.
 
-Home visitors, Search, Discover and other matching cards can reuse observations from the same browser session. **An unmarked profile may simply be unseen or incomplete.** No positive badges appear. Return focus to a listing tab to refresh its observations.
+- **Search only (default)** requests the first page of username results without resetting or supplying other filters. An exact “Can't find @username” heading earns an X even when preferences explain the exclusion. An exact profile link, conflicting evidence, stale results for another username or an unsupported language leave the card unmarked.
+- **Profile only** checks for missing contextual replies. An X suggests a messaging restriction.
+- **Search and profile** uses both checks within one request budget. Either can mark a card. Search exclusion takes precedence in the accessible label.
+- **Passive** makes no automatic requests and reuses observations from profiles you open.
 
-## Try 0.5.1 locally
+On a profile you open, the main photo and Message button always use the reply heuristic. Search exclusion does not establish a messaging restriction. An unmarked card never guarantees permission.
 
-From the repository root with Python 3 and Node.js 24, run
+Search navigation and form changes on the search page clear scoped search observations. Other tabs refresh on focus. Silent server-side changes can leave results stale. The site may ignore a username query or remember it. Visit logging and filter behavior have not been verified.
+
+On supported listings, the extension checks visible cards progressively, with up to 30 requests per route, one outstanding per tab and a 1.8-second interval between claims across tabs. Checks time out after 12 seconds. Unexpected responses stop further automatic checks in that document. The extension never requests the compose endpoint or sends messages.
+
+## Offline development
+
+Use Node.js 24 and Python 3. Run these commands from the branch root.
 
 ```sh
-python3 scripts/build.py
 npm ci --ignore-scripts
 npm test
+python3 scripts/build.py
 ```
 
-Only Python is needed to package. The script validates both manifests and copies unchanged runtime files into dist/firefox and dist/chrome and versioned, unsigned ZIPs. No runtime npm dependencies. Disable older copies before testing.
-
-- **Firefox 140+ desktop** — open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select `dist/firefox/manifest.json`. Temporary installs disappear on restart. Regular installation in stable Firefox requires Mozilla signing.
-- **Chrome 120+ desktop** — open `chrome://extensions`, enable Developer mode, choose Load unpacked and select `dist/chrome`.
-
-## Manual checks and release plan
-
-1. In each browser check extension errors. During permitted normal browsing, compare a complete profile without contextual replies, one with replies and an incomplete profile. Check localized layouts and narrow windows. Only the first should have crosses. Check keyboard focus, accessible labels and pointer targeting without activating Message.
-2. Return to a listing in another tab. Scroll a visitor carousel, check repeated cards, navigate back and check for stale or doubled crosses. Confirm no extension requests in developer tools. Check isolation after switching accounts and clearing the session.
-3. Before any release, repeat offline tests, run `web-ext lint -s dist/firefox`, confirm the existing Gecko ID and review [Mozilla consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/), [source requirements](https://extensionworkshop.com/documentation/publish/source-code-submission/) and [Chrome policies](https://developer.chrome.com/docs/webstore/program-policies/policies). Review privacy disclosures, signing, synthetic screenshots and owner approval separately for each store.
-
-[InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use. This version removes the experimental 0.4.2 profile scanner. No automatic profile retrieval is planned without [explicit authorization](https://www.interpals.net/app/feedback). Recheck terms before release.
+Tests use synthetic data and mocked requests. Runtime files are copied unchanged into dist/firefox and dist/chrome and unsigned ZIPs. Both branches share the same Firefox ID. Do not load both versions together. No live validation or store approval. This project is unofficial and unaffiliated with InterPals, Mozilla or Google.
 
 See [privacy](PRIVACY.md), [reporting](SECURITY.md), [contributing](CONTRIBUTING.md) and [CC0 1.0](LICENSE).

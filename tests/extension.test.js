@@ -17,28 +17,28 @@ function worker(store, clock = Date) {
     if (!listener(m,s,resolve)) resolve(false);
   });
 }
-function memory() {
-  return {data:{}, async get(){return structuredClone(this.data);}, async set(v){this.data=v;}};
+function memory(mode = "profile") {
+  return {data:{mode}, async get(){return structuredClone(this.data);}, async set(v){Object.assign(this.data,v);}};
 }
 test('serialized writes, isolation, expiry, suspension and reset', async () => {
   let now = 1100;
   const clock = {now:()=>now}, store = memory();
   const send = worker(store,clock);
   await Promise.all([send(write),send({...write,time:999,state:'available'})]);
-  assert.equal((await worker(store,clock)(lookup)).length,1);
-  assert.equal((await worker(memory(),clock)(lookup)).length,0);
+  assert.equal((await worker(store,clock)(lookup)).entries.length,1);
+  assert.equal((await worker(memory(),clock)(lookup)).entries.length,0);
   for (const change of [{url:'https://interpals.net'}, {tab:{incognito:true}}])
-    assert.equal((await send(lookup,{...sender,...change})).length,0);
-  assert.equal((await send({...lookup,account:'other'})).length,0);
+    assert.equal((await send(lookup,{...sender,...change})).entries.length,0);
+  assert.equal((await send({...lookup,account:'other'})).entries.length,0);
   assert.equal(await send(write,{...sender,url:'https://example.org'}),null);
   for (const change of [{op:'claim'},{name:'a'.repeat(101)},{key:'bad'},{state:'bad'}])
     assert.equal(await send({...write,...change}),null);
   await send({...write,name:'second',state:'unknown'});
   now = 301000;
-  assert.equal((await send(lookup)).length,1);
+  assert.equal((await send(lookup)).entries.length,1);
   assert.equal(store.data.records.length,1);
   now = 7201000;
-  assert.equal((await send(lookup)).length,0);
+  assert.equal((await send(lookup)).entries.length,0);
   store.set = async () => { throw Error('quota'); };
   assert.equal(await send({...write,time:now}),null);
 });
@@ -112,8 +112,11 @@ test('cross-tab cards, lazy carousel, placeholders, recycling, routes and update
   await wait();
   assert.equal(marks(w).length,0);
 });
-test('passive source and CSS guardrails',()=>{
-  assert.doesNotMatch(content+background,/\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|POST|submit|click|dispatchEvent|importScripts|eval|open)\b|\.src\s*=/i);
+test('only the shared GET is allowed',()=>{
+  assert.equal(content.match(/\bfetch\(/g)?.length,1);
+  assert.match(content, /fetch\(url.href, \{method:'GET', mode:'same-origin'/);
+  assert.doesNotMatch(background,/\bfetch\b/);
+  assert.doesNotMatch(content+background,/\b(XMLHttpRequest|sendBeacon|WebSocket|POST|submit|click|dispatchEvent|importScripts|eval|open)\b|\.src\s*=/i);
   assert.doesNotMatch(read('style.css'),/@import|url\(/i);
 });
 test('Languages reply prevents a false restriction and dialog links never count', async t=>{
@@ -127,24 +130,137 @@ test('Languages reply prevents a false restriction and dialog links never count'
   w.document.querySelector('button').dataset.anchorKind='languages';
   await wait();
   assert.equal(marks(w).length,0);
-  assert.equal((await send(lookup)).length,0);
+  assert.equal((await send(lookup)).entries[0][1].state,'unknown');
 });
 
-test('dotted usernames reuse results and scrolling skips full card scans', async t=>{
+test('dotted usernames reuse results and rapid scrolling coalesces visible-card checks', async t=>{
   const send = worker(memory());
   page(t,'/test.person',profile.replace('/Sample','/Test.Person'),send);
   await wait();
   const w = page(t,'/app/views',`<a href="/TEST.person?_cs=4"><img src="${src}"></a>`,send);
   await wait();
   assert.equal(marks(w).length,1);
-  let queries = 0, frames = 0;
+  let queries = 0;
   const query = w.document.querySelectorAll.bind(w.document);
-  w.document.querySelectorAll = selector => { queries++; return query(selector); };
-  w.requestAnimationFrame = callback => { frames++; return w.setTimeout(callback, 1); };
+  w.document.querySelectorAll = selector => { if (selector === 'a[href]') queries++; return query(selector); };
   w.document.querySelector('img').getBoundingClientRect = () => ({left:0,top:0,width:72,height:72});
   for (let i=0;i<10;i++) w.dispatchEvent(new w.Event('scroll'));
   await wait();
-  assert.equal(frames,1);
-  assert.equal(queries,0);
+  assert.equal(queries,1);
   assert.equal(marks(w)[0].style.width,'72px');
+});
+test('a responsive photo copy and protocol-relative thumbnail do not hide the linked photo', async t=>{
+  const send = worker(memory());
+  const full = page(t,'/sample',profile.replace('https://ipstatic','//ipstatic') +
+    '<img alt="Sample’s main profile photo">',send);
+  await wait();
+  assert.equal(marks(full).length,2);
+  assert.equal((await send(lookup)).entries.length,1);
+});
+test('a missing account name permits direct detection only, never shared cache access', async t=>{
+  const messages = [];
+  const full = page(t,'/sample',profile,m=>messages.push(m));
+  full.document.querySelector('meta[name=username]').remove();
+  await wait();
+  assert.equal(marks(full).length,2);
+  assert.equal(messages.length,0);
+});
+test('conflicting linked photo IDs remain unmarked', async t=>{
+  const full = page(t,'/sample',profile +
+    '<a href="/app/photo?uid=123"><img alt="Sample’s main profile photo"></a>',worker(memory()));
+  await wait();
+  assert.equal(marks(full).length,0);
+});
+
+function session() { return worker(memory()); }
+function listing(t,send,html=meta+profile){
+  const w=page(t,'/app/views',`<a href="/Sample?_cs=4"><img src="${src}"></a>
+    <a href="/app/messages/send?uid=22"><img src="${src}"></a>
+    <a href="https://example.org/test"><img src="${src}"></a>`,send);
+  const calls=[];
+  w.HTMLImageElement.prototype.getBoundingClientRect=()=>({top:10,left:10,right:74,bottom:74,width:64,height:64});
+  w.fetch=async (url,opts)=>{
+    calls.push([url,opts.method,opts.redirect,opts.mode]);
+    if(html==='timeout')return new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(Error())));
+    return {ok:html!=='error',url,headers:{get:()=>'text/html'},text:async()=>html};
+  };
+  return {w,calls};
+}
+test('visible restricted profile is marked automatically and cached across tabs',async t=>{
+  const send=session(), a=listing(t,send);
+  await wait();await wait();
+  assert.deepEqual(a.calls,[[origin+'/Sample','GET','error','same-origin']]);
+  assert.equal(marks(a.w).length,1);
+  const b=listing(t,send);
+  await wait();await wait();
+  assert.equal(b.calls.length,0);
+  assert.equal(marks(b.w).length,1);
+});
+test('available, incomplete, wrong account, unexpected HTML and error remain unmarked',async t=>{
+  const pages=[meta+profile.replace('comment','photo'),meta+profile.replace('Example',''),meta.replace('Viewer','Other')+profile,'error','login'].map(html=>listing(t,session(),html));
+  await wait();await wait();
+  for(const a of pages){assert.equal(a.calls.length,1);assert.equal(marks(a.w).length,0)}
+});
+test('hidden, offscreen and storage failure never start',async t=>{
+  const hidden=listing(t,session()), off=listing(t,session()),fail=listing(t,async()=>null);
+  Object.defineProperty(hidden.w.document,'hidden',{value:true});
+  off.w.HTMLImageElement.prototype.getBoundingClientRect=()=>({width:0});
+  await wait();await wait();
+  for(const a of [hidden,off,fail]) assert.equal(a.calls.length,0);
+});
+test('timeout stops further checks',async t=>{
+  const a=listing(t,session(),'timeout');
+  const timer=a.w.setTimeout.bind(a.w);
+  a.w.setTimeout=(fn,ms)=>timer(fn,ms===12000?10:ms);
+  await wait();await wait();
+  a.w.document.querySelector('a').href='/another';
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  assert.equal(a.calls.length,1);
+});
+test('shared start limit and duplicate suppression',async()=>{
+  const send=session();
+  const claim={...lookup,op:'claim',name:'sample'};
+  assert.ok((await send(claim)).start);
+  assert.equal((await send(claim)).state,'unknown');
+  assert.ok((await send({...claim,name:'second'})).wait>0);
+});
+
+const missing = meta + '<h2>Can’t find <strong>@sample</strong></h2>';
+test('default search preserves filters, distinguishes exclusion and invalidates on search navigation',async t=>{
+  const store=memory();
+  delete store.data.mode;
+  const send=worker(store);
+  const a=listing(t,send,missing);
+  await wait();await wait();
+  assert.deepEqual(a.calls,[[origin+'/app/search?offset=0&page=1&username=Sample','GET','error','same-origin']]);
+  assert.equal(marks(a.w)[0].getAttribute('aria-label'),'Not found under your current search preferences');
+  page(t,'/app/search?city=example','',send);
+  await wait();
+  a.w.dispatchEvent(new a.w.Event('focus'));
+  await wait();
+  assert.equal(marks(a.w).length,0);
+});
+test('exact results, prefix collisions, stale, localized and conflicting headings',async t=>{
+  const link='<a href="/SAMPLE?_cs=1">Sample</a>';
+  const cases=[meta+link,meta+'<a href="/sample2">Sample2</a>',missing.replace('@sample','@sample2'),
+    meta+'<h2>Nicht gefunden @sample</h2>',missing+link,missing.replace('Viewer','Other')];
+  const pages=cases.map(html=>{
+    const store=memory('search');
+    return {...listing(t,worker(store),html),store};
+  });
+  await wait();await wait();
+  for(const [index,a] of pages.entries()){
+    assert.equal(marks(a.w).length,0);
+    assert.equal(a.store.data.records[0].state,index===0?'found':'unknown');
+  }
+});
+test('passive suppresses requests and combined retains independent observations',async t=>{
+  const passive=listing(t,worker(memory('passive')));
+  const store=memory('both'), send=worker(store);
+  await send({...write,time:Date.now(),state:'available'});
+  const both=listing(t,send,missing);
+  await wait();await wait();
+  assert.equal(passive.calls.length,0);
+  assert.equal(marks(both.w).length,1);
+  assert.deepEqual(Array.from(store.data.records,r=>r.state),['available','excluded']);
 });

@@ -14,7 +14,7 @@ for target in ('firefox', 'chrome'):
         assert background == {'scripts': ['background.js']}
         gecko = m.pop('browser_specific_settings')['gecko']
         assert gecko['strict_min_version'] == '140.0'
-        assert gecko['data_collection_permissions'] == {'required': ['none']}
+        assert gecko['data_collection_permissions'] == {'required': ['websiteContent','personallyIdentifyingInfo','authenticationInfo','browsingActivity']}
     else:
         assert background == {'service_worker': 'background.js'}
         assert m.pop('minimum_chrome_version') == '120'
@@ -27,13 +27,13 @@ for target in ('firefox', 'chrome'):
         matches=['https://www.interpals.net/*', 'https://interpals.net/*'])]
     assert m['icons'] == {str(n): f'icons/{n}.png' for n in (16, 32, 48, 128)}
     files = {'manifest.json': manifest}
-    for path in ['content.js', 'background.js', 'style.css', *m['icons'].values()]:
+    for path in ['content.js', 'background.js', 'style.css', 'options.html', 'options.js', *m['icons'].values()]:
         files[path] = (root / 'src' / path).read_bytes()
     folder = dist / target
     folder.mkdir(parents=True, exist_ok=True)
     assert not any(p.is_symlink() or (p.is_file() and p.relative_to(folder).as_posix() not in files)
                    for p in folder.rglob('*')), 'Unexpected file in unpacked build'
-    archive = dist / f"interpals-revealer-{m['version']}-{target}.zip"
+    archive = dist / f"interpals-revealer-automatic-{m['version']}-{target}.zip"
     with ZipFile(archive, 'w') as package:
         for path, data in sorted(files.items()):
             dest = folder / path

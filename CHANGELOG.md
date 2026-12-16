@@ -1,5 +1,16 @@
 # Changes
 
+## 0.6.0 — experimental automatic branch
+- Default to username searches under existing preferences. Mark exact search exclusions independently of messaging restrictions.
+- Add session options for search, profile, combined and passive listing checks. Keep separate observations and a shared request budget.
+
+## 0.5.3 — experimental automatic branch
+- Restore automatic checks for visible listing profiles with scoped session caching and shared request spacing. These requests may register visits. The main branch remains passive.
+
+## 0.5.2 — experimental
+- Ignore unlinked photo duplicates and recognize resolved thumbnail URLs. Keep conflicting linked identities unmarked.
+- Allow direct detection with a verified viewer ID when the username is missing. Keep session sharing disabled in that case.
+
 ## 0.5.1 — experimental
 - Recognize dotted usernames on profiles and cards. Ignore conversation dialog links and avoid marking profiles with a Languages reply.
 - Remeasure only marked thumbnails during scrolling and skip visitor JSON parsing when avatars already have links.

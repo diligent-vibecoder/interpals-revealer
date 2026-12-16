@@ -3,7 +3,6 @@
   const REPLY = 'button.js-anchor-reply';
   const api = globalThis.browser ?? chrome;
   const marked = new Map();
-  const thumbnails = new WeakMap();
   let scanTimer, expiryTimer, route, account, observed, generation = 0;
   let results = new Map();
   async function message(op, fields = {}) {
@@ -27,12 +26,13 @@
     const canonical = urlFor(root.querySelector('link[rel="canonical"]')?.getAttribute('href') || '', base);
     if (!/^\d+$/.test(user?.content || '') || nameOf(canonical) !== expected) return null;
     const photos = [...root.querySelectorAll('img#main-photo, img[alt*="main profile photo" i]')].filter(img => {
+      if (!img.closest('a[href]')) return false;
       const match = img.alt.trim().match(/^(.+?)['’]s main profile photo$/i);
       return match ? match[1].toLowerCase() === expected : img.id === 'main-photo';
     });
-    const photoLinks = photos.map(img => img.closest('a[href]')).filter(Boolean);
+    const photoLinks = photos.map(img => img.closest('a[href]'));
     const uid = photoLinks.map(a => urlFor(a.getAttribute('href'),base)).find(u => u?.pathname === '/app/photo')?.searchParams.get('uid');
-    if (photoLinks.length !== photos.length || photoLinks.some(a => {
+    if (photoLinks.some(a => {
       const url = urlFor(a.getAttribute('href'),base);
       return url?.pathname !== '/app/photo' || url.searchParams.get('uid') !== uid;
     })) return null;
@@ -44,7 +44,7 @@
     });
     const about = root.querySelector('#profile-description [data-profile-text]');
     const hasAbout = !!about?.textContent.trim();
-    const hasRealPhoto = photos.some(i => /^https:\/\/(?:[\w-]+\.)*ipstatic\.net\/thumbs\//i.test(i.getAttribute('src') || ''));
+    const hasRealPhoto = photos.some(i => /^https:\/\/(?:[\w-]+\.)*ipstatic\.net\/thumbs\//i.test(i.currentSrc || i.src));
     // Only the observed profile reply controls, not comments, navbar or feed controls.
     const reply = root.querySelector(`${REPLY}[data-anchor-kind="photo"], ${REPLY}[data-anchor-kind="about"]`);
     // Conservative heuristic: absent reply controls are meaningful only on a complete,
@@ -55,13 +55,13 @@
     const state = reply ? 'available' : (complete && !languages ? 'restricted' : 'unknown');
     return {state, photoLinks, buttons};
   }
-  function setMark(host, img = null) {
+  function setMark(host, img = null, excluded = false) {
     if (!host?.isConnected) return;
     let span = marked.get(host);
     if (!span?.isConnected) {
       span = document.createElement('span'); span.className = 'ip041-cross';
-      span.title = 'Likely messaging restricted (reply controls absent)';
-      span.setAttribute('role','img'); span.setAttribute('aria-label',span.title);
+
+      span.setAttribute('role','img');
       const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
       svg.setAttribute('viewBox','0 0 100 100'); svg.setAttribute('preserveAspectRatio','none');
       svg.setAttribute('aria-hidden','true');
@@ -74,8 +74,10 @@
       if (getComputedStyle(host).position === 'static') host.classList.add('ip041-position');
       host.append(span); marked.set(host,span);
     }
+    span.title = excluded ? 'Not found under your current search preferences' :
+      'Likely messaging restricted (reply controls absent)';
+    span.setAttribute('aria-label',span.title);
     if (img) {
-      thumbnails.set(span, img);
       const a = host.getBoundingClientRect(), b = img.getBoundingClientRect();
       const position = `left:${b.left-a.left-host.clientLeft+host.scrollLeft}px;top:${b.top-a.top-host.clientTop+host.scrollTop}px;width:${b.width}px;height:${b.height}px;right:auto;bottom:auto;`;
       if (span.getAttribute('style') !== position) span.setAttribute('style', position);
@@ -92,15 +94,15 @@
   }
   function cards() {
     const out = [], seen = new Set();
-    function add(name,img) {
+    function add(name,img,u) {
       if (!name || name === account || !img?.parentElement || seen.has(img)) return;
-      seen.add(img); out.push({name,host:img.parentElement,img});
+      seen.add(img); out.push({name,path:u.pathname.split('/')[1],host:img.parentElement,img});
     }
     // Generic rendered profile links, including image-only and combined cards.
     for (const a of document.querySelectorAll('a[href]')) {
       const u = urlFor(a.getAttribute('href')), name = nameOf(u);
-      if (!results.has(name) || name === account) continue;
-      for (const img of a.querySelectorAll('img')) if (avatar(img)) { add(name,img); break; }
+      if (!name || name === account) continue;
+      for (const img of a.querySelectorAll('img')) if (avatar(img)) { add(name,img,u); break; }
     }
     // Home page visitors have a separate React data source; match avatar filename
     // (independent of thumbnail resolution) or a unique username within that slot.
@@ -118,25 +120,141 @@
         const matches = users.filter(u => u && ((key && !key.startsWith('empty-') && photoKey(u.avatarUrl) === key) || (alt && String(u.username || '').toLowerCase() === alt)));
         if (matches.length !== 1) continue;
         const u = urlFor(matches[0].profileUrl), name = nameOf(u);
-        if (name === String(matches[0].username).toLowerCase()) add(name,img);
+        if (name === String(matches[0].username).toLowerCase()) add(name,img,u);
       }
     }
     const counts = new Map();
     for (const {host} of out) counts.set(host, (counts.get(host) || 0) + 1);
     return out.filter(({host}) => counts.get(host) === 1);
   }
+  function visible(el) {
+    if (!el?.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 24 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth || getComputedStyle(el).visibility !== 'visible') return false;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p), q = p.getBoundingClientRect();
+      if (/(hidden|auto|scroll|clip)/.test(s.overflowX) && (r.right <= q.left || r.left >= q.right)) return false;
+      if (/(hidden|auto|scroll|clip)/.test(s.overflowY) && (r.bottom <= q.top || r.top >= q.bottom)) return false;
+    }
+    return true;
+  }
+  let active, busy = false, stopped = false, ready = false, count = 0, wake;
+  const attempted = new Set();
+  const listing = () => /^\/(?:app\/(?:account|home|search|views|visitors|discover|online|friends|bookmarks)\/?)?$/.test(location.pathname);
+
+  let mode, revision = 0;
+  const onSearch = () => /^\/app\/search\/?$/.test(location.pathname);
+  function invalidateSearch() {
+    revision++;
+    active?.abort();
+    for (const key of results.keys()) if (key.startsWith('search:')) results.delete(key);
+    for (const key of attempted) if (key.startsWith('search:')) attempted.delete(key);
+    message('invalidate');
+    refresh();
+    schedule();
+  }
+
+  function searchResult(root, name, base) {
+    const found = [...root.querySelectorAll('a[href]')].some(a =>
+      nameOf(urlFor(a.getAttribute('href'), base)) === name);
+    const missing = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
+      .map(h => h.textContent.trim().replace(/\s+/g,' ').toLowerCase().replace('’',"'"))
+      .filter(text => text.startsWith("can't find @"));
+    if (missing.length) {
+      if (found || missing.some(text => text !== "can't find @" + name)) return null;
+      return {state:'excluded'};
+    }
+    return found ? {state:'found'} : null;
+  }
+
+  async function check(items) {
+    if (!ready || busy || stopped || document.hidden || count >= 30 || wake) return;
+    const methods = mode === 'both' ? ['search','profile'] : [mode];
+    const prefix = method => method === 'search' ? 'search:' : '';
+    const pending = name => methods.find(method => {
+      const key = prefix(method) + name;
+      return !attempted.has(key) && !(results.get(key)?.expires > Date.now());
+    });
+    if (mode === 'passive') return;
+    const card = items.find(c => pending(c.name) && visible(c.img));
+    if (!card) return;
+    const {name} = card;
+    const method = pending(name);
+    const key = prefix(method) + name;
+    const search = method === 'search';
+    const version = revision;
+    const source = search ? {search:true} : {};
+    const current = route, viewer = account;
+    const validPage = () => version === revision && location.href === current && viewer === self() && route === current;
+    busy = true;
+    let timeout;
+    try {
+      const claim = await message('claim', {name,...source});
+      if (!validPage()) return;
+      if (!claim) throw Error();
+      if (claim.wait) {
+        wake = setTimeout(() => { wake = null; schedule(); }, claim.wait);
+        return;
+      }
+      if (claim.state) {
+        results.set(key, claim);
+        return;
+      }
+      if (document.hidden || !card.img.isConnected || !visible(card.img) ||
+          !cards().some(c => c.img === card.img && c.name === name)) return;
+      attempted.add(key);
+      count++;
+      active = new AbortController();
+      timeout = setTimeout(() => active.abort(), 12000);
+      const url = new URL(search ? '/app/search' : '/' + card.path, location.origin);
+      if (search) {
+        url.searchParams.set('offset','0');
+        url.searchParams.set('page','1');
+        url.searchParams.set('username',card.path);
+      } else if (nameOf(url) !== name || url.origin !== location.origin) throw Error();
+      const response = await fetch(url.href, {method:'GET', mode:'same-origin',
+        credentials:'same-origin', redirect:'error', signal:active.signal});
+      if (!response.ok || response.url !== url.href ||
+          !/^text\/html\b/i.test(response.headers.get('content-type') || '')) throw Error();
+      const html = await response.text();
+      if (!validPage()) return;
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const root = template.content;
+      if (root.querySelector('meta[name="username"]')?.content.toLowerCase() !== viewer ||
+          root.querySelector('meta[name="user-id"]')?.content !== document.querySelector('meta[name="user-id"]')?.content)
+        throw Error();
+      const result = search ? searchResult(root, name, url.href) : profile(root, name, url.href);
+      if (!result) throw Error();
+      const saved = await message('observe', {name, ...source, state:result.state, time:claim.start});
+      if (!saved) throw Error();
+      if (validPage()) refresh();
+    } catch {
+      if (validPage()) stopped = true;
+    } finally {
+      clearTimeout(timeout);
+      active = null;
+      busy = false;
+      schedule();
+    }
+  }
+
   function refresh() {
+    ready = false;
     const token = ++generation;
-    results.clear();
+
     clearTimeout(expiryTimer);
-    if (!account || nameOf(urlFor(location.href))) return;
-    message('lookup').then(entries => {
-      if (token !== generation || !entries?.length) return;
+    if (!account || !listing() || !/^\d+$/.test(document.querySelector('meta[name="user-id"]')?.content || '')) return;
+    message('lookup').then(data => {
+      if (token !== generation || !data) return;
+      const {entries} = data;
+      mode = data.mode;
+      ready = true;
       results = new Map(entries);
-      expiryTimer = setTimeout(() => {
+      if (entries.length) expiryTimer = setTimeout(() => {
         refresh();
         schedule();
-      }, Math.max(0, Math.min(...results.values()) - Date.now()));
+      }, Math.max(0, Math.min(...entries.map(([, r]) => r.expires)) - Date.now()));
       schedule();
     });
   }
@@ -145,16 +263,23 @@
     scanTimer = null;
     const viewer = self();
     if (route !== location.href || account !== viewer) {
+      if (route?.split('#')[0] !== location.href.split('#')[0] || account !== viewer) {
+        active?.abort();
+        results.clear();
+        attempted.clear();
+        count = 0;
+      }
       route = location.href;
       account = viewer;
       observed = null;
-      refresh();
+      if (account && onSearch()) invalidateSearch();
+      else refresh();
     }
     const keep = new Set();
     const name = nameOf(urlFor(route));
-    const full = account && profile(document, name, route);
+    const full = profile(document, name, route);
     if (full) {
-      if (observed !== full.state) {
+      if (account && observed !== full.state) {
         observed = full.state;
         message('observe', {name, state:full.state, time:Date.now()});
       }
@@ -164,12 +289,17 @@
           setMark(el);
         }
       }
-    } else if (!name && account && results.size &&
-               (location.pathname.startsWith('/app/') || location.pathname === '/')) {
-      for (const card of cards()) {
-        if (results.get(card.name) > Date.now()) {
+    } else if (!name && account && listing()) {
+      const items = cards();
+      check(items);
+      for (const card of items) {
+        const record = results.get(card.name);
+        const hit = results.get('search:' + card.name);
+        const excluded = (mode === 'search' || mode === 'both') &&
+          hit?.state === 'excluded' && hit.expires > Date.now();
+        if (excluded || (mode !== 'search' && record?.state === 'restricted' && record.expires > Date.now())) {
           keep.add(card.host);
-          setMark(card.host, card.img);
+          setMark(card.host, card.img, excluded);
         }
       }
     }
@@ -185,24 +315,15 @@
     childList:true, subtree:true, attributes:true, characterData:true,
     attributeFilter:['href','src','srcset','alt','data-src','content','data-anchor-kind','class','id','role','x-ref','data-profile-text','data-react-slot']
   });
-  // Overlays move with their hosts. Only remeasure marked cards on scroll.
-  // Recycled nodes and lazy images trigger the normal mutation/load handlers.
-  let frame;
-  window.addEventListener('scroll', () => {
-    if (route !== location.href) return schedule();
-    if (frame || !results.size || !marked.size) return;
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      for (const [host, span] of marked) {
-        const img = thumbnails.get(span);
-        if (img?.isConnected && img.parentElement === host) setMark(host, img);
-      }
-    });
-  }, {capture:true, passive:true});
+  document.addEventListener('change', () => {
+    if (account && onSearch()) invalidateSearch();
+  }, true);
+  window.addEventListener('scroll', schedule, {capture:true, passive:true});
+  window.addEventListener('pagehide', () => active?.abort());
   for (const event of ['resize','popstate','hashchange']) window.addEventListener(event, schedule);
   window.navigation?.addEventListener('currententrychange', schedule);
   for (const event of ['pageshow','focus','visibilitychange']) {
-    window.addEventListener(event, () => { if (!nameOf(urlFor(location.href))) route = null; schedule(); });
+    window.addEventListener(event, () => { if (route === location.href && account === self() && listing()) refresh(); schedule(); });
   }
   document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement) schedule(); }, true);
   schedule();
