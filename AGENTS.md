@@ -16,6 +16,6 @@ On profiles people open themselves, the extension also checks for missing photo 
 
 ## Development
 
-Use Node 24 and Python 3. Run npm ci --ignore-scripts, npm test and python3 scripts/build.py. Check both runtime scripts with node --check. Run web-ext lint -s dist/firefox when available. Do not publish installable releases from this branch. Keep artifacts in ignored dist/. Never commit browser profiles, archives, real site captures, account details or secrets. Use only synthetic fixtures.
+Use Node 24 and Python 3. Run npm ci --ignore-scripts, npm test and python3 scripts/build.py. Check both runtime scripts with node --check. Run web-ext lint -s dist/firefox when available. The author can authorize Mozilla updates from this branch. Review changes in data transmission and disclose automatic checks in the listing. Keep artifacts in ignored dist/. Never commit browser profiles, archives, real site captures, account details or secrets. Use only synthetic fixtures.
 
 Update both manifest versions, README.md, CHANGELOG.md and privacy documentation together as appropriate. Review the staged diff and package contents. Do not tag, sign, publish store builds, incur fees or accept agreements without explicit authorization.

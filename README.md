@@ -1,6 +1,6 @@
 # Interpals Revealer 0.8.0 — experimental automatic branch
 
-**This branch checks visible cards using your signed-in session without requesting profile pages.** InterPals may log requests or create empty conversations. Server-side visit tracking is unknown. [InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use and your account could be restricted. No service authorization has been verified. Obtain [permission](https://www.interpals.net/app/feedback) before use or distribution. For passive operation use [main](https://github.com/diligent-vibecoder/interpals-revealer/tree/main).
+**This branch checks visible cards using your signed-in session without requesting profile pages.** InterPals may log requests or create empty conversations. Server-side visit tracking is unknown. [InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use and your account could be restricted. No service authorization has been verified. Contact [InterPals](https://www.interpals.net/app/feedback) about permission before use. For passive operation use [main](https://github.com/diligent-vibecoder/interpals-revealer/tree/main).
 
 ## Reading the markers
 
@@ -24,6 +24,6 @@ npm test
 python3 scripts/build.py
 ```
 
-Tests use synthetic data and mocked requests. Runtime files are copied unchanged into dist/firefox and dist/chrome and unsigned ZIPs. Both branches share the same Firefox ID. Do not load both versions together. No live validation or store approval. This project is unofficial and unaffiliated with InterPals, Mozilla or Google.
+Tests use synthetic data and mocked requests. Runtime files are copied unchanged into dist/firefox and dist/chrome and unsigned ZIPs. Both branches share the same Firefox ID. Do not load both versions together. This version has been tested offline only. This project is unofficial and unaffiliated with InterPals, Mozilla or Google.
 
 See [privacy](PRIVACY.md), [reporting](SECURITY.md), [contributing](CONTRIBUTING.md) and [CC0 1.0](LICENSE).
