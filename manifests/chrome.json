@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Interpals Revealer",
-  "version": "0.8.0",
-  "description": "Automatically checks visible InterPals cards for likely messaging restrictions using signed-in search and composer requests.",
+  "version": "0.8.1",
+  "description": "Automatically checks InterPals listings and opened profiles for likely messaging restrictions using signed-in requests.",
   "content_scripts": [
     {
       "matches": [

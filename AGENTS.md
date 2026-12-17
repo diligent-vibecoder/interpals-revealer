@@ -12,7 +12,7 @@ Help people spot likely messaging restrictions at a glance while browsing InterP
 2. Show a yellow outline while checking. Use the signed-in session to request the message composer with the verified UID. Do not follow redirects. Opening the composer may create an empty conversation.
 3. Show a red X when the composer returns HTTP 200, the signed-in account matches, and the page explicitly says the recipient’s privacy settings prevent contact. Leave redirects and unclear results unmarked. An unmarked card never guarantees permission to message.
 
-On profiles people open themselves, the extension also checks for missing photo and About Me reply controls on a complete, matching profile. It reuses recent observations within the same account and browser session.
+On a profile you open, the extension matches the canonical username and checks that the photo and Message links share a UID. It uses that UID for the same composer check, reusing recent results. The extension never fetches the profile itself. Local reply controls provide a fallback when a direct check is unavailable.
 
 ## Development
 

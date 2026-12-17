@@ -1,5 +1,8 @@
 # Changes
 
+## 0.8.1
+- Check previously unchecked profiles when opened using matching photo and Message IDs. Show progress on the photo and Message link.
+
 ## 0.8.0 — experimental automatic branch
 - Replace automatic profile visits with UID resolution and composer GETs. Show yellow while checking and a red X for verified privacy warnings. Leave redirects unmarked. No messages are submitted.
 

@@ -56,7 +56,7 @@
     const languages = root.querySelector(`${REPLY}[data-anchor-kind="languages"]`);
     const complete = hasAbout && hasRealPhoto && buttons.length > 0;
     const state = reply ? 'available' : (complete && !languages ? 'restricted' : 'unknown');
-    return {state, photoLinks, buttons};
+    return {state, photoLinks, buttons, uid};
   }
   function setMark(host, img = null, pending = false) {
     if (!host?.isConnected) return;
@@ -187,11 +187,17 @@
   async function check(items) {
     if (!ready || busy || stopped || document.hidden || count >= 30 || wake) return;
     const card = items.find(c => !attempted.has(c.name) &&
-      !(results.get(c.name)?.expires > Date.now()) && visible(c.img));
+      !(results.get(c.name)?.expires > Date.now()) && (c.uid || visible(c.img)));
     if (!card) return;
     const {name} = card;
     const current = route, viewer = account, id = viewerId();
     const validPage = () => id === viewerId() && location.href === current && viewer === self() && route === current;
+    const matchesCard = () => {
+      if (!card.uid) return visible(card.img) &&
+        listingCards().some(c => c.img === card.img && c.name === name);
+      const full = profile(document, name, current);
+      return full?.uid === card.uid && full.buttons.length > 0;
+    };
     busy = true;
     let timeout, stage = 'request scheduling';
     try {
@@ -206,14 +212,14 @@
         results.set(name, claim);
         return;
       }
-      if (document.hidden || !card.img.isConnected || !visible(card.img) ||
-          !listingCards().some(c => c.img === card.img && c.name === name)) return;
+      if (document.hidden || !matchesCard()) return;
       attempted.add(name);
-      const embedded = targetId(document, name, id);
+      const embedded = card.uid || targetId(document, name, id);
       let uid = embedded;
       if (uid === null || (!uid && onSearch())) return;
       pending = card;
-      setMark(card.host, card.img, true);
+      if (card.uid) schedule();
+      else setMark(card.host, card.img, true);
       active = new AbortController();
       async function request(url, composer) {
         count++;
@@ -259,9 +265,8 @@
         }
       }
       const stillCurrent = () => validPage() && !active.signal.aborted &&
-        listingCards().some(c => c.img === card.img && c.name === name) &&
-        targetId(document, name, id) === embedded;
-      if (!stillCurrent() || document.hidden || !visible(card.img)) return;
+        matchesCard() && (card.uid || targetId(document, name, id) === embedded);
+      if (!stillCurrent() || document.hidden) return;
       const url = new URL('/app/messages/send', location.origin);
       url.searchParams.set('uid', uid);
       const root = await request(url, true);
@@ -294,9 +299,9 @@
     const token = ++generation;
 
     clearTimeout(expiryTimer);
-    if (!listing()) return;
+    if (!listing() && !nameOf(urlFor(route))) return;
     if (!account || !/^\d+$/.test(document.querySelector('meta[name="user-id"]')?.content || '')) {
-      console.warn('[Revealer] Missing viewer metadata. Listing checks unavailable.');
+      console.warn('[Revealer] Missing viewer metadata. Automatic checks unavailable.');
       return;
     }
     message('lookup').then(data => {
@@ -336,16 +341,23 @@
         observed = 'local';
         console.warn('[Revealer] Missing viewer name. Profile detection is local only.');
       }
-      if (account && observed !== full.state) {
+      const direct = account && full.buttons.length && typeof fetch === 'function';
+      if (direct) check([{name, uid:full.uid}]);
+      if (!direct && account && typeof fetch !== 'function' && observed !== full.state) {
         observed = full.state;
         message('observe', {name, state:full.state, time:Date.now()}).then(saved => {
           if (!saved) console.warn('[Revealer] Profile observation could not be saved');
         });
       }
-      if (full.state === 'restricted') {
+      const record = results.get(name);
+      const checking = pending?.uid === full.uid && pending.name === name;
+      const restricted = direct
+        ? record?.state === 'restricted' && record.expires > Date.now()
+        : full.state === 'restricted';
+      if (checking || restricted) {
         for (const el of [...full.photoLinks,...full.buttons]) {
           keep.add(el);
-          setMark(el);
+          setMark(el, null, checking);
         }
       }
     } else if (!name && account && listing()) {
@@ -380,7 +392,7 @@
   for (const event of ['resize','popstate','hashchange']) window.addEventListener(event, schedule);
   window.navigation?.addEventListener('currententrychange', schedule);
   for (const event of ['pageshow','focus','visibilitychange']) {
-    window.addEventListener(event, () => { if (route === location.href && account === self() && listing()) refresh(); schedule(); });
+    window.addEventListener(event, () => { if (route === location.href && account === self() && (listing() || nameOf(urlFor(route)))) refresh(); schedule(); });
   }
   document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement) schedule(); }, true);
   schedule();

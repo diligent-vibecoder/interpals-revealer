@@ -291,3 +291,46 @@ test('a recycled card loses yellow and cannot receive the old warning',async t=>
   assert.equal(a.w.document.querySelector('a span'),null);
   a.w.dispatchEvent(new a.w.Event('pagehide'));
 });
+
+test('opening an unchecked profile checks its UID directly and reuses the result',async t=>{
+  const send=session(), calls=[];
+  const openProfile=()=>{
+    const w=page(t,'/Sample?_cs=1',profile.replace('Example',''),send);
+    w.fetch=async (url,opts)=>{
+      calls.push([url,opts.method,opts.redirect,opts.mode]);
+      return {url,status:200,headers:{get:()=>'text/html'},text:async()=>warning};
+    };
+    return w;
+  };
+  const w=openProfile();
+  await wait();await wait();
+  assert.deepEqual(calls,[expected]);
+  assert.equal(marks(w).length,2);
+  const again=openProfile();
+  await wait();
+  assert.equal(marks(again).length,2);
+  assert.equal(calls.length,1);
+});
+test('direct check clears yellow on redirect and skips a mismatched composer',async t=>{
+  const w=page(t,'/sample',profile,session());
+  let finish;
+  w.fetch=()=>new Promise(resolve=>{finish=resolve});
+  const bad=page(t,'/sample',profile.replace('send?uid=1','send?uid=2'),session());
+  let requests=0;
+  bad.fetch=()=>{requests++};
+  await wait();await wait();
+  assert.equal(requests,0);
+  assert.equal(w.document.querySelectorAll('.ip041-pending').length,2);
+  finish({type:'opaqueredirect'});
+  await wait();await wait();
+  assert.equal(w.document.querySelector('a span'),null);
+});
+test('a late Message link triggers the first profile check',async t=>{
+  const w=page(t,'/sample',profile.replace('send?uid=1','send?uid=2'),session());
+  const calls=[];
+  w.fetch=async url=>{calls.push(url);return {type:'opaqueredirect'}};
+  await wait();
+  w.document.querySelector('a[href*="messages"]').href=expected[0];
+  await wait();await wait();
+  assert.deepEqual(calls,[expected[0]]);
+});
