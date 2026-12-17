@@ -1,9 +1,8 @@
 {
   "manifest_version": 3,
-  "options_ui": {"page": "options.html", "open_in_tab": true},
   "name": "Interpals Revealer (Automatic, local)",
-  "version": "0.6.1",
-  "description": "Checks visible usernames against search results. Optional profile checks may register visits. Automation risks account restrictions.",
+  "version": "0.8.0",
+  "description": "Checks visible cards via search and composer requests. No automatic profile visits. Automation may risk account restrictions.",
   "content_scripts": [
     {
       "matches": [

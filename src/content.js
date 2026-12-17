@@ -20,23 +20,26 @@
     if (!u || !/^\/[\w.-]{1,100}\/?$/.test(u.pathname)) return null;
     return u.pathname.replace(/^\/|\/$/g,'').toLowerCase();
   }
-  function profile(root, expected, base) {
+  function profile(root, expected, base, reject = () => null) {
     if (!expected || expected === self()) return null;
     const user = root.querySelector('meta[name="user-id"]');
     const canonical = urlFor(root.querySelector('link[rel="canonical"]')?.getAttribute('href') || '', base);
-    if (!/^\d+$/.test(user?.content || '') || nameOf(canonical) !== expected) return null;
+    if (!/^\d+$/.test(user?.content || '')) return reject('invalid viewer ID');
+    if (!canonical) return reject('missing or invalid canonical link');
+    if (nameOf(canonical) !== expected) return reject('canonical profile mismatch');
     const photos = [...root.querySelectorAll('img#main-photo, img[alt*="main profile photo" i]')].filter(img => {
       if (!img.closest('a[href]')) return false;
       const match = img.alt.trim().match(/^(.+?)['’]s main profile photo$/i);
       return match ? match[1].toLowerCase() === expected : img.id === 'main-photo';
     });
     const photoLinks = photos.map(img => img.closest('a[href]'));
+    if (!photoLinks.length) return reject('no matching main photo link');
     const uid = photoLinks.map(a => urlFor(a.getAttribute('href'),base)).find(u => u?.pathname === '/app/photo')?.searchParams.get('uid');
     if (photoLinks.some(a => {
       const url = urlFor(a.getAttribute('href'),base);
       return url?.pathname !== '/app/photo' || url.searchParams.get('uid') !== uid;
-    })) return null;
-    if (!uid || !/^\d+$/.test(uid) || uid === user.content) return null;
+    })) return reject('inconsistent photo links');
+    if (!uid || !/^\d+$/.test(uid) || uid === user.content) return reject('missing or invalid photo owner');
     const buttons = [...root.querySelectorAll('a[href*="/app/messages/send?"]')].filter(a => {
       if (a.closest('dialog, [role="dialog"]') || a.getAttribute('x-ref') === 'viewConversation') return false;
       const u = urlFor(a.getAttribute('href'),base);
@@ -55,7 +58,7 @@
     const state = reply ? 'available' : (complete && !languages ? 'restricted' : 'unknown');
     return {state, photoLinks, buttons};
   }
-  function setMark(host, img = null, state = 'restricted') {
+  function setMark(host, img = null, pending = false) {
     if (!host?.isConnected) return;
     let span = marked.get(host);
     if (!span?.isConnected) {
@@ -63,13 +66,6 @@
       span.setAttribute('role','img');
       if (getComputedStyle(host).position === 'static') host.classList.add('ip041-position');
       host.append(span); marked.set(host,span);
-    }
-    const cross = state === 'excluded' || state === 'restricted';
-    const cls = cross ? 'ip041-cross' : 'ip041-line';
-    if (span.className !== cls) span.className = cls;
-    span.dataset.state = state;
-    if (!cross && span.firstChild) span.replaceChildren();
-    if (cross && !span.firstChild) {
       const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
       svg.setAttribute('viewBox','0 0 100 100'); svg.setAttribute('preserveAspectRatio','none');
       svg.setAttribute('aria-hidden','true');
@@ -80,14 +76,9 @@
       }
       span.append(svg);
     }
-    span.title = {
-      excluded:'Not found under your current search preferences',
-      restricted:'Likely messaging restricted (reply controls absent)',
-      pending:'Unchecked or inconclusive',
-      found:'Found in search. Messaging permission unknown.',
-      available:'Profile reply controls found',
-      both:'Found in search and profile reply controls found'
-    }[state];
+    const kind = pending ? 'ip041-pending' : 'ip041-cross';
+    if (span.className !== kind) span.className = kind;
+    span.title = pending ? 'Checking messaging restrictions' : 'Likely messaging restriction';
     span.setAttribute('aria-label',span.title);
     if (img) {
       const a = host.getBoundingClientRect(), b = img.getBoundingClientRect();
@@ -154,65 +145,57 @@
   const attempted = new Set();
   const listing = () => /^\/(?:app\/(?:account|home|search|views|visitors|discover|online|friends|bookmarks)\/?)?$/.test(location.pathname);
 
-  let mode, revision = 0;
   const onSearch = () => /^\/app\/search\/?$/.test(location.pathname);
-  function invalidateSearch() {
-    revision++;
-    active?.abort();
-    for (const key of results.keys()) if (key.startsWith('search:')) results.delete(key);
-    for (const key of attempted) if (key.startsWith('search:')) attempted.delete(key);
-    message('invalidate');
-    refresh();
-    schedule();
+  function listingCards() {
+    const items = cards();
+    if (!onSearch()) return items;
+    // Keep peripheral avatars out of the results, including the visitors widget.
+    const region = 'main,[role="main"],[data-react-slot="search"],[data-react-slot="search-results"]';
+    const scoped = document.querySelector(region);
+    return items.filter(({img}) =>
+      !img.closest('nav,aside,footer,[role="navigation"],[role="complementary"],[role="dialog"],[data-react-slot="visitors"],[hidden],[aria-hidden="true"]') &&
+      (!scoped || img.closest(region)) && !img.closest('body > header'));
   }
 
-  function searchResult(root, name, base) {
-    const found = [...root.querySelectorAll('a[href]')].some(a =>
-      nameOf(urlFor(a.getAttribute('href'), base)) === name);
-    // A non-semantic title needs the matching empty-state explanation beside it.
-    const normalize = el => el.textContent.trim().replace(/\s+/g,' ').toLowerCase().replace('’',"'");
-    const missing = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
-      .map(normalize)
-      .filter(text => text.startsWith("can't find @"));
-    for (const el of root.querySelectorAll('div,span,p,strong')) {
-      if (!el.firstElementChild && el.parentElement &&
-          !el.closest('script,style,[hidden],textarea,nav,aside') &&
-          normalize(el).startsWith("can't find @") &&
-          [...el.parentElement.children].some(sibling =>
-            normalize(sibling) === 'no results found. try changing your search filters.')) {
-        missing.push(normalize(el));
+  const viewerId = () => document.querySelector('meta[name="user-id"]')?.content;
+  function targetId(root, name, viewer) {
+    const ids = new Set();
+    for (const script of root.querySelectorAll('script[data-react-data]')) {
+      let data;
+      try { data = JSON.parse(script.textContent); } catch { continue; }
+      for (const rows of [data?.rows, data?.visitors?.users]) {
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (typeof row?.username !== 'string' || row.username.toLowerCase() !== name) continue;
+          // Visitor lists can contain a username without a usable ID.
+          if (rows === data.visitors?.users && typeof row.id !== 'string') continue;
+          if ((data.viewerId != null && data.viewerId !== viewer) ||
+              nameOf(urlFor(row.profileUrl)) !== name || typeof row.id !== 'string' ||
+              !/^[1-9]\d{0,19}$/.test(row.id) || row.id === viewer) return null;
+          ids.add(row.id);
+        }
       }
     }
-    if (missing.length) {
-      if (found || missing.some(text => text !== "can't find @" + name)) return null;
-      return {state:'excluded'};
-    }
-    return found ? {state:'found'} : null;
+    return ids.size > 1 ? null : ids.values().next().value;
   }
-
+  function privacyWarning(root) {
+    // Match the site's inline call without evaluating scripts or inspecting conversations.
+    return [...root.querySelectorAll('script:not([src])')].some(script =>
+      /^\s*window\.showWarning\?\.\(\s*"This user's privacy settings do not allow you to contact them\."\s*,/m.test(script.textContent));
+  }
+  let pending;
   async function check(items) {
     if (!ready || busy || stopped || document.hidden || count >= 30 || wake) return;
-    const methods = mode === 'both' ? ['profile','search'] : [mode];
-    const prefix = method => method === 'search' ? 'search:' : '';
-    const pending = name => methods.find(method => {
-      const key = prefix(method) + name;
-      return !attempted.has(key) && !(results.get(key)?.expires > Date.now());
-    });
-    if (mode === 'passive') return;
-    const card = items.find(c => pending(c.name) && visible(c.img));
+    const card = items.find(c => !attempted.has(c.name) &&
+      !(results.get(c.name)?.expires > Date.now()) && visible(c.img));
     if (!card) return;
     const {name} = card;
-    const method = pending(name);
-    const key = prefix(method) + name;
-    const search = method === 'search';
-    const version = revision;
-    const source = search ? {search:true} : {};
-    const current = route, viewer = account;
-    const validPage = () => version === revision && location.href === current && viewer === self() && route === current;
+    const current = route, viewer = account, id = viewerId();
+    const validPage = () => id === viewerId() && location.href === current && viewer === self() && route === current;
     busy = true;
     let timeout, stage = 'request scheduling';
     try {
-      const claim = await message('claim', {name,...source});
+      const claim = await message('claim', {name});
       if (!validPage()) return;
       if (!claim) throw Error();
       if (claim.wait) {
@@ -220,49 +203,86 @@
         return;
       }
       if (claim.state) {
-        results.set(key, claim);
+        results.set(name, claim);
         return;
       }
       if (document.hidden || !card.img.isConnected || !visible(card.img) ||
-          !cards().some(c => c.img === card.img && c.name === name)) return;
-      attempted.add(key);
-      count++;
+          !listingCards().some(c => c.img === card.img && c.name === name)) return;
+      attempted.add(name);
+      const embedded = targetId(document, name, id);
+      let uid = embedded;
+      if (uid === null || (!uid && onSearch())) return;
+      pending = card;
+      setMark(card.host, card.img, true);
       active = new AbortController();
-      timeout = setTimeout(() => active.abort(), 12000);
-      const url = new URL(search ? '/app/search' : '/' + card.path, location.origin);
-      if (search) {
-        url.searchParams.set('offset','0');
-        url.searchParams.set('page','1');
-        url.searchParams.set('username',card.path);
-      } else if (nameOf(url) !== name || url.origin !== location.origin) throw Error();
-      stage = 'request or response validation';
-      const response = await fetch(url.href, {method:'GET', mode:'same-origin',
-        credentials:'same-origin', redirect:'error', signal:active.signal});
-      if (!response.ok || response.url !== url.href ||
-          !/^text\/html\b/i.test(response.headers.get('content-type') || '')) throw Error();
-      const html = await response.text();
-      if (!validPage()) return;
-      const template = document.createElement('template');
-      template.innerHTML = html;
-      stage = 'account verification';
-      const root = template.content;
-      if (root.querySelector('meta[name="username"]')?.content.toLowerCase() !== viewer ||
-          root.querySelector('meta[name="user-id"]')?.content !== document.querySelector('meta[name="user-id"]')?.content)
-        throw Error();
-      stage = search ? 'unrecognized search results' : 'unrecognized profile';
-      const result = search ? searchResult(root, name, url.href) : profile(root, name, url.href);
-      if (!result) throw Error();
+      async function request(url, composer) {
+        count++;
+        timeout = setTimeout(() => active.abort(), 12000);
+        stage = 'request failed';
+        const response = await fetch(url.href, {method:'GET', mode:'same-origin',
+          credentials:'same-origin', redirect:composer ? 'manual' : 'error',
+          cache:'no-store', signal:active.signal});
+        // Manual redirects hide status and Location, including login redirects.
+        if (composer && response.type === 'opaqueredirect') return null;
+        stage = response.status === 429 ? 'HTTP 429 (too many requests)' : 'response validation';
+        if (response.status !== 200 || response.url !== url.href ||
+            !/^text\/html\b/i.test(response.headers.get('content-type') || '')) throw Error();
+        const template = document.createElement('template');
+        template.innerHTML = await response.text();
+        clearTimeout(timeout);
+        stage = 'account verification';
+        const root = template.content;
+        if (root.querySelector('meta[name="username"]')?.content.toLowerCase() !== viewer ||
+            root.querySelector('meta[name="user-id"]')?.content !== id) throw Error();
+        return root;
+      }
+      if (!uid) {
+        const search = new URL('/app/search', location.origin);
+        search.searchParams.set('username', card.path);
+        const root = await request(search, false);
+        if (!validPage() || count >= 30) return;
+        stage = 'unrecognized search results';
+        const recognized = [...root.querySelectorAll('script[data-react-data]')].some(script => {
+          try { return Array.isArray(JSON.parse(script.textContent)?.rows); }
+          catch { return false; }
+        });
+        if (!recognized) throw Error();
+        uid = targetId(root, name, id);
+        if (!uid) return;
+        stage = 'request scheduling';
+        while (true) {
+          if (!validPage() || document.hidden || active.signal.aborted || !visible(card.img)) return;
+          const slot = await message('continue');
+          if (!slot) throw Error();
+          if (!slot.wait) break;
+          await new Promise(resolve => setTimeout(resolve, slot.wait));
+        }
+      }
+      const stillCurrent = () => validPage() && !active.signal.aborted &&
+        listingCards().some(c => c.img === card.img && c.name === name) &&
+        targetId(document, name, id) === embedded;
+      if (!stillCurrent() || document.hidden || !visible(card.img)) return;
+      const url = new URL('/app/messages/send', location.origin);
+      url.searchParams.set('uid', uid);
+      const root = await request(url, true);
+      if (!stillCurrent()) return;
+      stage = 'unrecognized composer response';
+      if (root && !privacyWarning(root)) throw Error();
+      const state = root ? 'restricted' : 'unknown';
       stage = 'session storage';
-      const saved = await message('observe', {name, ...source, state:result.state, time:claim.start});
+      const saved = await message('observe', {name, state, time:claim.start});
       if (!saved) throw Error();
       if (validPage()) refresh();
     } catch {
       if (validPage()) {
         stopped = true;
-        console.warn('[Revealer] Checks stopped:', method, stage);
+        if (active?.signal.aborted) stage = 'request interrupted or timed out';
+        if (attempted.has(name)) refresh();
+        console.warn('[Revealer] Composer checks stopped:', stage);
       }
     } finally {
       clearTimeout(timeout);
+      pending = null;
       active = null;
       busy = false;
       schedule();
@@ -283,7 +303,6 @@
       if (token !== generation) return;
       if (!data) return console.warn('[Revealer] Session lookup unavailable');
       const {entries} = data;
-      mode = data.mode;
       ready = true;
       results = new Map(entries);
       if (entries.length) expiryTimer = setTimeout(() => {
@@ -307,8 +326,7 @@
       route = location.href;
       account = viewer;
       observed = null;
-      if (account && onSearch()) invalidateSearch();
-      else refresh();
+      refresh();
     }
     const keep = new Set();
     const name = nameOf(urlFor(route));
@@ -331,26 +349,18 @@
         }
       }
     } else if (!name && account && listing()) {
-      const items = cards();
+      const items = listingCards();
       check(items);
       for (const card of items) {
-        const record = results.get(card.name);
-        const hit = results.get('search:' + card.name);
-        const excluded = (mode === 'search' || mode === 'both') &&
-          hit?.state === 'excluded' && hit.expires > Date.now();
-        const now = Date.now();
-        const profileState = record?.expires > now ? record.state : 'unknown';
-        const found = hit?.state === 'found' && hit.expires > now;
-        let state = 'pending';
-        if (excluded) state = 'excluded';
-        else if (profileState === 'restricted') state = 'restricted';
-        else if (mode === 'search' && found) state = 'found';
-        else if (profileState === 'available') {
-          if (mode === 'both' && found) state = 'both';
-          if (mode === 'profile' || mode === 'passive') state = 'available';
+        if (pending?.img === card.img && pending.name === card.name) {
+          keep.add(card.host);
+          setMark(card.host, card.img, true);
+          continue;
         }
+        const record = results.get(card.name);
+        if (record?.state !== 'restricted' || record.expires <= Date.now()) continue;
         keep.add(card.host);
-        setMark(card.host, card.img, state);
+        setMark(card.host, card.img);
       }
     }
     clearMarksExcept(keep);
@@ -360,14 +370,11 @@
   }
   new MutationObserver(records => {
     if (records.some(r => r.type !== 'childList' ||
-        [...r.addedNodes,...r.removedNodes].some(n => !n.matches?.('.ip041-cross,.ip041-line')))) schedule();
+        [...r.addedNodes,...r.removedNodes].some(n => !n.matches?.('.ip041-cross,.ip041-pending')))) schedule();
   }).observe(document.documentElement, {
     childList:true, subtree:true, attributes:true, characterData:true,
     attributeFilter:['href','src','srcset','alt','data-src','content','data-anchor-kind','class','id','role','x-ref','data-profile-text','data-react-slot']
   });
-  document.addEventListener('change', () => {
-    if (account && onSearch()) invalidateSearch();
-  }, true);
   window.addEventListener('scroll', schedule, {capture:true, passive:true});
   window.addEventListener('pagehide', () => active?.abort());
   for (const event of ['resize','popstate','hashchange']) window.addEventListener(event, schedule);

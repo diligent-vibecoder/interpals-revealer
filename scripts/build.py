@@ -27,7 +27,7 @@ for target in ('firefox', 'chrome'):
         matches=['https://www.interpals.net/*', 'https://interpals.net/*'])]
     assert m['icons'] == {str(n): f'icons/{n}.png' for n in (16, 32, 48, 128)}
     files = {'manifest.json': manifest}
-    for path in ['content.js', 'background.js', 'style.css', 'options.html', 'options.js', *m['icons'].values()]:
+    for path in ['content.js', 'background.js', 'style.css', *m['icons'].values()]:
         files[path] = (root / 'src' / path).read_bytes()
     folder = dist / target
     folder.mkdir(parents=True, exist_ok=True)

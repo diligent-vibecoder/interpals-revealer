@@ -17,8 +17,8 @@ function worker(store, clock = Date) {
     if (!listener(m,s,resolve)) resolve(false);
   });
 }
-function memory(mode = "profile") {
-  return {data:{mode}, async get(){return structuredClone(this.data);}, async set(v){Object.assign(this.data,v);}};
+function memory() {
+  return {data:{}, async get(){return structuredClone(this.data);}, async set(v){Object.assign(this.data,v);}};
 }
 test('serialized writes, isolation, expiry, suspension and reset', async () => {
   let now = 1100;
@@ -173,8 +173,12 @@ test('conflicting linked photo IDs remain unmarked', async t=>{
 });
 
 function session() { return worker(memory()); }
-function listing(t,send,html=meta+profile){
-  const w=page(t,'/app/views',`<a href="/Sample?_cs=4"><img src="${src}"></a>
+const warning = meta + `<script>window.showWarning?.("This user's privacy settings do not allow you to contact them.", { allowHtml: true });</script>`;
+const row = {username:'Sample',profileUrl:'/Sample?_cs=1',id:'1970000000000000001'};
+const data = (rows=[row]) => '<script type="application/json" data-react-data>'+JSON.stringify({viewerId:'11',rows})+'</script>';
+const expected = [origin+'/app/messages/send?uid='+row.id,'GET','manual','same-origin'];
+function listing(t,send,html=warning,embedded=data()){
+  const w=page(t,'/app/views',`${embedded}<a href="/Sample?_cs=4"><img src="${src}"></a>
     <a href="/app/messages/send?uid=22"><img src="${src}"></a>
     <a href="https://example.org/test"><img src="${src}"></a>`,send);
   const calls=[];
@@ -182,14 +186,16 @@ function listing(t,send,html=meta+profile){
   w.fetch=async (url,opts)=>{
     calls.push([url,opts.method,opts.redirect,opts.mode]);
     if(html==='timeout')return new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(Error())));
-    return {ok:html!=='error',url,headers:{get:()=>'text/html'},text:async()=>html};
+    if(html==='redirect') return {type:'opaqueredirect',status:0};
+    if(typeof html==='function')return html(url);
+    return {status:html==='error'?500:200,url,headers:{get:()=>'text/html'},text:async()=>html};
   };
   return {w,calls};
 }
-test('visible restricted profile is marked automatically and cached across tabs',async t=>{
+test('verified composer warning is marked automatically and cached across tabs',async t=>{
   const send=session(), a=listing(t,send);
   await wait();await wait();
-  assert.deepEqual(a.calls,[[origin+'/Sample','GET','error','same-origin']]);
+  assert.deepEqual(a.calls,[expected]);
   assert.equal(marks(a.w).length,1);
   const b=listing(t,send);
   await wait();await wait();
@@ -197,7 +203,7 @@ test('visible restricted profile is marked automatically and cached across tabs'
   assert.equal(marks(b.w).length,1);
 });
 test('available, incomplete, wrong account, unexpected HTML and error remain unmarked',async t=>{
-  const pages=[meta+profile.replace('comment','photo'),meta+profile.replace('Example',''),meta.replace('Viewer','Other')+profile,'error','login'].map(html=>listing(t,session(),html));
+  const pages=['redirect',meta+profile.replace('comment','photo'),meta+profile.replace('Example',''),meta.replace('Viewer','Other')+profile,'error','login'].map(html=>listing(t,session(),html));
   await wait();await wait();
   for(const a of pages){assert.equal(a.calls.length,1);assert.equal(marks(a.w).length,0)}
 });
@@ -225,149 +231,63 @@ test('shared start limit and duplicate suppression',async()=>{
   assert.ok((await send({...claim,name:'second'})).wait>0);
 });
 
-const missing = meta + '<h2>Can’t find <strong>@sample</strong></h2>';
-test('default search preserves filters, distinguishes exclusion and invalidates on search navigation',async t=>{
+test('search listings use only composer GETs and ignore legacy search records',async t=>{
   const store=memory();
-  delete store.data.mode;
+  store.data.records=[{scope:origin+'|false||viewer',name:'sample',search:true,state:'found',expires:Date.now()+10000}];
   const send=worker(store);
-  const a=listing(t,send,missing);
+  const a=listing(t,send);
+  a.w.history.replaceState({},'','/app/search?username=Sample');
   await wait();await wait();
-  assert.deepEqual(a.calls,[[origin+'/app/search?offset=0&page=1&username=Sample','GET','error','same-origin']]);
-  assert.equal(marks(a.w)[0].getAttribute('aria-label'),'Not found under your current search preferences');
-  page(t,'/app/search?city=example','',send);
-  await wait();
-  a.w.dispatchEvent(new a.w.Event('focus'));
-  await wait();
-  assert.equal(marks(a.w).length,0);
-});
-test('exact results, prefix collisions, stale, localized and conflicting headings',async t=>{
-  const link='<a href="/SAMPLE?_cs=1">Sample</a>';
-  const cases=[meta+link,meta+'<a href="/sample2">Sample2</a>',missing.replace('@sample','@sample2'),
-    meta+'<h2>Nicht gefunden @sample</h2>',missing+link,missing.replace('Viewer','Other')];
-  const pages=cases.map(html=>{
-    const store=memory('search');
-    return {...listing(t,worker(store),html),store};
-  });
-  await wait();await wait();
-  for(const [index,a] of pages.entries()){
-    assert.equal(marks(a.w).length,0);
-    assert.equal(a.store.data.records[0].state,index===0?'found':'unknown');
-  }
-});
-test('passive suppresses requests and combined retains independent observations',async t=>{
-  const passive=listing(t,worker(memory('passive')));
-  const store=memory('both'), send=worker(store);
-  await send({...write,time:Date.now(),state:'available'});
-  const both=listing(t,send,missing);
-  await wait();await wait();
-  assert.equal(passive.calls.length,0);
-  assert.equal(marks(both.w).length,1);
-  assert.deepEqual(Array.from(store.data.records,r=>r.state),['available','excluded']);
-});
-test('non-heading exact empty state with corroborating filter text marks listing',async t=>{
-  const a=listing(t,worker(memory('search')),meta+"<main><div>Can't find @sample</div><p>No results found. Try changing your search filters.</p></main>");
-  await wait();await wait();
-  assert.equal(a.calls.length,1);
+  assert.deepEqual(a.calls,[expected]);
   assert.equal(marks(a.w).length,1);
+  assert.equal(store.data.records.length,1);
+  assert.equal(await send({...lookup,op:'claim',name:'other',search:true}),null);
 });
-test('unrecognized search response stops document and manual profile remains independent',async t=>{
-  const send=worker(memory('search'));
-  const a=listing(t,send,meta+'<main></main>');
+test('failed identity check leaves cards untouched and reports a fixed reason',async t=>{
+  const a=listing(t,session(),warning.replace('Viewer','Other'));
+  const warnings=[];
+  a.w.console.warn=(...args)=>warnings.push(args);
   await wait();await wait();
-  a.w.document.querySelector('a').href='/another';
-  const full=page(t,'/Sample',profile,send);
-  await wait();
-  assert.equal(marks(full).length,2);
-  assert.equal(marks(a.w).length,0);
-  assert.equal(a.calls.length,1);
+  assert.deepEqual(warnings,[['[Revealer] Composer checks stopped:', 'account verification']]);
+  assert.equal(a.w.document.querySelector('a span'),null);
 });
-test('combined checks profile first even when search would fail',async t=>{
-  const a=listing(t,worker(memory('both')),meta+profile);
-  await wait();await wait();
-  assert.equal(a.calls[0][0],origin+'/Sample');
-  assert.equal(marks(a.w).length,1);
-});
-test('uncorroborated ordinary text does not mark a card',async t=>{
-  const a=listing(t,worker(memory('search')),meta+"<main><div>Can't find @sample</div></main>");
-  await wait();await wait();
-  assert.equal(marks(a.w).length,0);
-});
-test('manual profile observation survives return to search-only listing after failed search',async t=>{
-  const store=memory('search'),send=worker(store);
-  const a=listing(t,send,meta+'<main></main>');
-  await wait();await wait();
-  const full=page(t,'/Sample',profile,send);
-  await wait();
-  assert.equal(marks(full).length,2);
-  assert.ok(store.data.records.some(r=>!r.search && r.state==='restricted'));
-  a.w.dispatchEvent(new a.w.Event('focus'));
-  await wait();
-  assert.equal(marks(a.w).length,1);
-  assert.match(marks(a.w)[0].title,/reply controls/);
-  assert.equal(a.calls.length,1);
-  full.document.querySelector('button').dataset.anchorKind='about';
-  await wait();
-  a.w.dispatchEvent(new a.w.Event('focus'));
-  await wait();
-  assert.equal(marks(a.w).length,0);
-});
-test('cached profile restriction survives exact search hit and search filter changes',async t=>{
-  const send=worker(memory('search'));
-  page(t,'/Sample',profile,send);
-  await wait();
-  const a=listing(t,send,meta+'<a href="/Sample">Sample</a>');
-  await wait();await wait();
-  assert.equal(marks(a.w).length,1);
-  assert.match(marks(a.w)[0].title,/reply controls/);
-  assert.equal(a.calls.length,1);
-  assert.match(a.calls[0][0],/app\/search/);
-  page(t,'/app/search?city=example','',send);
-  await wait();
-  a.w.dispatchEvent(new a.w.Event('pageshow'));
-  await wait();
-  assert.equal(marks(a.w).length,1);
-});
-const line = w => w.document.querySelector('.ip041-line');
-test('pending line becomes green on exact search match and resets on card recycling',async t=>{
-  const a=listing(t,worker(memory('search')));
+
+test('username-only visitor resolves by exact search before composer and shows yellow until done',async t=>{
+  let now=Date.now();
+  const send=worker(memory(),{now:()=>now});
+  const html=text=>url=>({status:200,url,headers:{get:()=>'text/html'},text:async()=>text});
   let finish;
-  a.w.fetch=async url=>({ok:true,url,headers:{get:()=>'text/html'},text:()=>new Promise(resolve=>{finish=resolve;})});
-  await wait();await wait();
-  assert.equal(line(a.w).dataset.state,'pending');
-  assert.equal(a.w.getComputedStyle(line(a.w)).pointerEvents,'none');
-  assert.equal(line(a.w).style.width,'64px');
-  finish(meta+'<a href="/Sample">Sample</a>');
-  await wait();await wait();
-  assert.equal(line(a.w).dataset.state,'found');
-  assert.match(line(a.w).getAttribute('aria-label'),/Messaging permission unknown/);
+  const a=listing(t,send,url=>{
+    if(url.includes('/app/search?')){
+      now+=1900;
+      return html(meta+data([{...row,username:'Sample2'},row]))(url);
+    }
+    return new Promise(resolve=>{finish=()=>resolve(html(warning)(url))});
+  },'<script type="application/json" data-react-data>{"visitors":{"users":[{"username":"Sample","profileUrl":"/Sample"}]}}</script>');
+  await wait();
+  assert.deepEqual(a.calls,[[origin+'/app/search?username=Sample','GET','error','same-origin'],expected]);
+  assert.equal(a.w.document.querySelectorAll('.ip041-pending').length,1);
+  assert.equal(marks(a.w).length,0);
+  finish();
+  await wait();
+  assert.equal(a.w.document.querySelector('.ip041-pending'),null);
+  assert.equal(marks(a.w).length,1);
+});
+test('ambiguous, numeric, self, mismatched and missing search IDs never start a composer',async t=>{
+  const pages=[[row,{...row,id:'22'}],[{...row,id:22}],[{...row,id:'11'}],[{...row,profileUrl:'/other'}],[]].map(rows=>{
+    const a=listing(t,session(),warning,data(rows));
+    a.w.history.replaceState({},'','/app/search');
+    return a;
+  });
+  await wait();
+  for(const a of pages)assert.equal(a.calls.length,0);
+});
+test('a recycled card loses yellow and cannot receive the old warning',async t=>{
+  const a=listing(t,session(),'timeout');
+  await wait();
+  assert.ok(a.w.document.querySelector('.ip041-pending'));
   a.w.document.querySelector('a').href='/another';
   await wait();
-  assert.equal(line(a.w).dataset.state,'pending');
-  assert.equal(a.w.document.querySelectorAll('.ip041-line').length,1);
-});
-test('passive observation transitions between pending, cross and green with no requests',async t=>{
-  const send=worker(memory('passive')), a=listing(t,send);
-  await wait();
-  assert.equal(line(a.w).dataset.state,'pending');
-  for(const state of ['restricted','available','unknown']){
-    await send({...write,state,time:Date.now()});
-    a.w.dispatchEvent(new a.w.Event('focus'));
-    await wait();
-    const el=a.w.document.querySelector('.ip041-cross,.ip041-line');
-    assert.equal(el.dataset.state,state==='unknown'?'pending':state);
-    assert.equal(el.querySelectorAll('svg').length,state==='restricted'?1:0);
-  }
-  assert.equal(a.calls.length,0);
-});
-test('combined needs both checks for green, inconclusive stays yellow, exclusion replaces line',async t=>{
-  const send=worker(memory('both'));
-  await send({...write,time:Date.now(),state:'available'});
-  const both=listing(t,send,meta+'<a href="/sample">Sample</a>');
-  const unknown=listing(t,worker(memory('search')),meta+'<main></main>');
-  const excluded=listing(t,worker(memory('search')),missing);
-  await wait();await wait();
-  assert.equal(line(both.w).dataset.state,'both');
-  assert.equal(line(unknown.w).dataset.state,'pending');
-  assert.equal(line(excluded.w),null);
-  assert.equal(marks(excluded.w).length,1);
+  assert.equal(a.w.document.querySelector('a span'),null);
+  a.w.dispatchEvent(new a.w.Event('pagehide'));
 });

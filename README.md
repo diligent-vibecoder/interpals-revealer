@@ -1,25 +1,18 @@
-# Interpals Revealer 0.6.1 — experimental automatic branch
+# Interpals Revealer 0.8.0 — experimental automatic branch
 
-**This branch automatically searches visible usernames by default using your signed-in InterPals session.** Searches may change session filters. Optional profile requests may register visits. [InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use and your account could be restricted. No service authorization has been verified. Obtain [permission](https://www.interpals.net/app/feedback) before use or distribution. For passive operation use [main](https://github.com/diligent-vibecoder/interpals-revealer/tree/main).
+**This branch checks visible cards using your signed-in session without requesting profile pages.** InterPals may log requests or create empty conversations. Server-side visit tracking is unknown. [InterPals terms §7.8(s)](https://www.interpals.net/app/tos) prohibit automated use and your account could be restricted. No service authorization has been verified. Obtain [permission](https://www.interpals.net/app/feedback) before use or distribution. For passive operation use [main](https://github.com/diligent-vibecoder/interpals-revealer/tree/main).
 
-## Reading listing photos
+## Reading the markers
 
-A thin yellow line means unchecked or inconclusive. Cards can stay yellow if checks stop. Green means the selected checks passed, or a cached profile showed reply controls in passive mode. In Search only, green means found in search. Green never guarantees messaging permission.
+- A yellow outline means a check is in progress.
+- A red X on a listing indicates a likely messaging restriction. Automatic checks require an HTTP 200 response with a matching viewer and the explicit English contact privacy warning. A 200 alone is insufficient.
+- Unmarked cards include unchecked, available and inconclusive results. Manual redirects hide the destination, so they remain inconclusive. An unmarked card never guarantees permission.
 
-All modes show a red X for a cached likely profile restriction, including one observed on a profile you opened.
+The extension matches visible usernames to string IDs in embedded search or visitor data. On other listings, including username-only visitor cards, it can request an exact username search. Missing or ambiguous matches remain unmarked. It requests the composer with the verified UID without following redirects, submitting forms or sending messages.
 
-Choose a listing mode in extension options and reload open tabs. The setting lasts for this browser session.
+On profiles you open yourself, the existing photo and About Me reply check still works. A complete profile without those controls or a Languages reply can produce a cached red X on listings too.
 
-- **Search only (default)** requests the first page of username results without resetting or supplying other filters. An exact “Can't find @username” heading or the same text beside the matching empty-results explanation earns an X even when preferences explain the exclusion.
-- **Profile only** checks for missing contextual replies. An X suggests a messaging restriction.
-- **Search and profile** checks the profile first, then searches within one request budget. Either can mark a card. Search exclusion takes precedence in the accessible label.
-- **Passive** makes no automatic requests and reuses observations from profiles you open.
-
-On a profile you open, the main photo and Message button always use the reply heuristic. Search exclusion does not establish a messaging restriction. An unmarked card never guarantees permission.
-
-Search navigation and form changes on the search page clear scoped search observations. Other tabs refresh on focus. Silent server-side changes can leave results stale. The site may ignore a username query or remember it. Visit logging and filter behavior have not been verified.
-
-On supported listings, the extension checks visible cards progressively, with up to 30 requests per route, one outstanding per tab and a 1.8-second interval between claims across tabs. Checks time out after 12 seconds. Unexpected responses stop further automatic checks in that document. The extension never requests the compose endpoint or sends messages.
+Each route allows up to 30 requests including searches, one outstanding per tab and at least 1.8 seconds between claims across tabs. Each request times out after 12 seconds. Unexpected responses stop further automatic checks in that document. Filter console warnings for `[Revealer]`. Disable the extension and reload tabs to stop checks.
 
 ## Offline development
 
