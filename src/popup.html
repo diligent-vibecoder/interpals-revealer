@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Interpals Revealer</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif }
+  body { width: 254px; margin: 16px }
+  h1 { font-size: 16px; margin: 0 0 14px }
+  select { width: 100%; padding: 6px; margin: 5px 0; font: inherit }
+  p { font-size: 13px; margin: 8px 0 0 }
+  output { color: light-dark(#175494, #98caff) }
+</style>
+<h1>Interpals Revealer</h1>
+<label for="delay">Minimum time between requests</label>
+<select id="delay" disabled>
+  <option value="2200">2.2 seconds · Slower</option>
+  <option value="1510" selected>1.51 seconds · Default</option>
+  <option value="1000">1 second · Faster</option>
+</select>
+<output aria-live="polite"></output>
+<p>Shared across tabs. Some cards need two requests.</p>
+<p>InterPals prohibits automated use. Faster checks may increase the risk of account restrictions.</p>
+<script src="popup.js"></script>
+</html>

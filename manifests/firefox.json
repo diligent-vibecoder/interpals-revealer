@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Interpals Revealer",
-  "version": "0.8.1",
+  "version": "0.10.2",
+  "action": {"default_popup": "popup.html"},
   "description": "Automatically checks InterPals listings and opened profiles for likely messaging restrictions using signed-in requests.",
   "content_scripts": [
     {
@@ -33,7 +34,8 @@
     }
   },
   "permissions": [
-    "storage"
+    "storage",
+    "downloads"
   ],
   "background": {
     "scripts": [

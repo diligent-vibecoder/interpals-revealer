@@ -1,5 +1,17 @@
 # Changes
 
+## 0.10.2
+- Remove the 0.5-second interval. Saved 0.5-second preferences now use the 1.51-second default.
+
+## 0.10.1
+- Set the default interval to 1.51 seconds. Offer 2.2, 1 and 0.5 seconds. Previously saved 3-second settings use 2.2 seconds and 1.8-second settings use the new default.
+
+## 0.10.0
+- Choose the request interval from the toolbar popup. Keep 1.8 seconds as the default and save the preference locally.
+
+## 0.9.0
+- Add open and download buttons to the photo viewer. Saving an image uses the new downloads permission.
+
 ## 0.8.1
 - Check previously unchecked profiles when opened using matching photo and Message IDs. Show progress on the photo and Message link.
 

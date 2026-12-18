@@ -318,7 +318,59 @@
     });
   }
 
+  let photoTools;
+  function updatePhotoTools() {
+    const images = /^\/app\/photo\/?$/.test(location.pathname)
+      ? document.querySelectorAll('img[src^="https://ipstatic.net/photos/"]') : [];
+    const photo = [...images].filter(img => img.offsetWidth && img.offsetHeight)
+      .sort((a,b) => b.offsetWidth*b.offsetHeight - a.offsetWidth*a.offsetHeight)[0];
+    if (photoTools && (photoTools.photo !== photo || !photoTools.bar.isConnected)) {
+      photoTools.observer?.disconnect();
+      photoTools.bar.remove();
+      photoTools = null;
+    }
+    if (!photo) return;
+    if (!photoTools) {
+      const bar = document.createElement('div');
+      bar.className = 'ip041-photo-tools';
+      const control = (label, icon) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.textContent = icon;
+        bar.append(button);
+        return button;
+      };
+      const open = control('Open image in new tab', '↗');
+      const save = control('Download image', '↓');
+      bar.addEventListener('click', event => {
+        event.stopPropagation();
+        const url = photo.currentSrc || photo.src;
+        if (!event.isTrusted || !url.startsWith('https://ipstatic.net/photos/')) return;
+        if (event.target === open) window.open(url, '_blank', 'noopener,noreferrer');
+        if (event.target === save) {
+          save.disabled = true;
+          message('download', {url}).then(ok => {
+            save.disabled = false;
+            save.textContent = ok ? '↓' : '!';
+            save.title = ok ? 'Download image' : 'Download failed. Click to retry';
+          });
+        }
+      });
+      photo.after(bar);
+      const observer = window.ResizeObserver && new ResizeObserver(schedule);
+      observer?.observe(photo);
+      observer?.observe(photo.parentElement);
+      photoTools = {photo, bar, observer};
+    }
+    const {bar} = photoTools;
+    bar.style.left = (photo.offsetLeft + photo.offsetWidth - 8) + 'px';
+    bar.style.top = (photo.offsetTop + photo.offsetHeight - 8) + 'px';
+  }
+
   function scan() {
+    updatePhotoTools();
     scanTimer = null;
     const viewer = self();
     if (route !== location.href || account !== viewer) {

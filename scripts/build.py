@@ -21,13 +21,14 @@ for target in ('firefox', 'chrome'):
         assert 'browser_specific_settings' not in m
     assert shared is None or shared == m
     shared = m
-    assert m['manifest_version'] == 3 and m['permissions'] == ['storage']
+    assert m['manifest_version'] == 3 and m['permissions'] == ['storage', 'downloads']
+    assert m['action'] == {'default_popup': 'popup.html'}
     assert m['content_scripts'] == [dict(
         js=['content.js'], css=['style.css'], run_at='document_idle',
         matches=['https://www.interpals.net/*', 'https://interpals.net/*'])]
     assert m['icons'] == {str(n): f'icons/{n}.png' for n in (16, 32, 48, 128)}
     files = {'manifest.json': manifest}
-    for path in ['content.js', 'background.js', 'style.css', *m['icons'].values()]:
+    for path in ['content.js', 'background.js', 'style.css', 'popup.html', 'popup.js', *m['icons'].values()]:
         files[path] = (root / 'src' / path).read_bytes()
     folder = dist / target
     folder.mkdir(parents=True, exist_ok=True)

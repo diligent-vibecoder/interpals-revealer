@@ -9,10 +9,10 @@ const origin = 'https://www.interpals.net';
 const sender = {id:'test', frameId:0, url:origin, tab:{incognito:false}};
 const lookup = {type:'revealer', op:'lookup', account:'viewer'};
 const write = { ...lookup, op:'observe', name:'sample', state:'restricted', time:1000 };
-function worker(store, clock = Date) {
+function worker(store, clock = Date, downloads, local = memory()) {
   let listener;
   const runtime = {id:'test', onMessage:{addListener(fn) { listener = fn; }}};
-  vm.runInNewContext(background, {chrome:{runtime,storage:{session:store}}, URL, Date:clock});
+  vm.runInNewContext(background, {chrome:{runtime,downloads,storage:{session:store,local}}, URL, Date:clock});
   return (m, s = sender) => new Promise(resolve => {
     if (!listener(m,s,resolve)) resolve(false);
   });
@@ -116,7 +116,13 @@ test('only the shared GET is allowed',()=>{
   assert.equal(content.match(/\bfetch\(/g)?.length,1);
   assert.match(content, /fetch\(url.href, \{method:'GET', mode:'same-origin'/);
   assert.doesNotMatch(background,/\bfetch\b/);
-  assert.doesNotMatch(content+background,/\b(XMLHttpRequest|sendBeacon|WebSocket|POST|submit|click|dispatchEvent|importScripts|eval|open)\b|\.src\s*=/i);
+  const start = content.indexOf('  function updatePhotoTools()');
+  const end = content.indexOf('  function scan()', start);
+  const controls = content.slice(start, end);
+  assert.equal(controls.match(/window\.open\(/g)?.length, 1);
+  assert.match(controls, /window\.open\(url, '_blank', 'noopener,noreferrer'\)/);
+  assert.doesNotMatch(controls, /\b(XMLHttpRequest|sendBeacon|WebSocket|POST|submit|dispatchEvent|importScripts|eval)\b|\.src\s*=/i);
+  assert.doesNotMatch(content.slice(0,start)+content.slice(end)+background,/\b(XMLHttpRequest|sendBeacon|WebSocket|POST|submit|click|dispatchEvent|importScripts|eval|open)\b|\.src\s*=/i);
   assert.doesNotMatch(read('style.css'),/@import|url\(/i);
 });
 test('Languages reply prevents a false restriction and dialog links never count', async t=>{
@@ -333,4 +339,68 @@ test('a late Message link triggers the first profile check',async t=>{
   w.document.querySelector('a[href*="messages"]').href=expected[0];
   await wait();await wait();
   assert.deepEqual(calls,[expected[0]]);
+});
+
+test('photo actions follow the displayed image and leave other routes alone', async t => {
+  const url = 'https://ipstatic.net/photos/ab/cd/600x800_11_22.jpg';
+  const w = page(t, '/app/photo?pid=22', '<img src="'+url+'">', worker(memory()));
+  const img = w.document.querySelector('img');
+  Object.defineProperties(img, {offsetWidth:{value:300}, offsetHeight:{value:400}});
+  const buttons = () => w.document.querySelectorAll('.ip041-photo-tools button');
+  await wait();
+  assert.deepEqual(Array.from(buttons(), b=>b.title), ['Open image in new tab','Download image']);
+  assert.equal(buttons()[0].parentElement.style.left, '292px');
+  img.src = url.replace('_22','_23');
+  w.history.pushState({}, '', '/app/photo?pid=23');
+  await wait();
+  assert.equal(buttons().length, 2);
+  w.history.pushState({}, '', '/sample');
+  w.dispatchEvent(new w.Event('popstate'));
+  await wait();
+  assert.equal(buttons().length, 0);
+});
+
+test('download requests only accept InterPals photos from the viewer', async () => {
+  const saved = [];
+  const send = worker(memory(), Date, {download:options=>saved.push(options.url)});
+  const viewer = {...sender, url:origin+'/app/photo?pid=22'};
+  const url = 'https://ipstatic.net/photos/ab/cd/600x800_11_22.jpg';
+  const request = {type:'revealer', op:'download', url};
+  assert.equal(await send(request), null);
+  for (const bad of [url+'.exe',url.replace('net','net.example'),url.replace('photos','thumbs')])
+    assert.equal(await send({...request,url:bad},viewer), null);
+  assert.equal(await send(request,viewer), true);
+  assert.deepEqual(saved,[url]);
+});
+
+test('saved intervals apply to claims and follow-ups without shortening a pending wait', async () => {
+  const local = memory(), store = memory();
+  let now = 10000;
+  const send = worker(store, {now:()=>now}, undefined, local);
+  const follow = {...lookup,op:'continue'};
+  for (const [intervalMs, expected] of [
+    [undefined,1510], [500,1510], [1000,1000], [1510,1510], [2200,2200],
+    [1800,1510], [3000,2200], [1,1510]
+  ]) {
+    await local.set({intervalMs});
+    assert.equal((await send({...lookup,op:'claim',name:'user'+now})).start, now);
+    assert.equal((await send(follow)).wait, expected);
+    now += expected;
+    assert.equal((await send(follow)).start, now);
+    await local.set({intervalMs:1000});
+    assert.equal((await send({...lookup,op:'claim',name:'another'})).wait, expected);
+    now += expected;
+  }
+});
+
+test('popup falls back to the default for a removed half-second preference', async t => {
+  const {window:w} = new JSDOM(read('popup.html'), {runScripts:'outside-only'});
+  t.after(()=>w.close());
+  w.browser = {storage:{local:{get:async()=>({intervalMs:500})}}};
+  w.eval(read('popup.js'));
+  await new Promise(resolve=>setImmediate(resolve));
+  const delay = w.document.querySelector('#delay');
+  assert.equal(delay.disabled, false);
+  assert.equal(delay.value, '1510');
+  assert.deepEqual(Array.from(delay.options, option=>option.value), ['2200','1510','1000']);
 });

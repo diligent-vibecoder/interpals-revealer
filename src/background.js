@@ -4,21 +4,38 @@ const valid = s => typeof s === 'string' && /^[a-z0-9_.-]{1,100}$/.test(s);
 const lifetime = state => state === 'unknown' ? 300000 : 7200000;
 let tail = Promise.resolve();
 
+async function reserve(now, updates = {}) {
+  const store = api.storage.session;
+  const {nextStart = 0} = await store.get('nextStart');
+  if (nextStart > now) return {wait:nextStart - now};
+  const {intervalMs} = await api.storage.local.get('intervalMs');
+  const preference = intervalMs === 3000 ? 2200 : intervalMs;
+  const delay = [1000, 1510, 2200].includes(preference) ? preference : 1510;
+  await store.set({...updates, nextStart:now + delay});
+  return {start:now};
+}
+
 async function handle(m, sender) {
   const origin = new URL(sender.url).origin;
   if (!['https://interpals.net', 'https://www.interpals.net'].includes(origin) ||
       sender.id !== api.runtime.id || sender.frameId !== 0 ||
-      typeof sender.tab?.incognito !== 'boolean' || !valid(m.account)) return null;
+      typeof sender.tab?.incognito !== 'boolean') return null;
+
+  if (m.op === 'download') {
+    if (!/^\/app\/photo\/?$/.test(new URL(sender.url).pathname) ||
+        typeof m.url !== 'string' ||
+        !/^https:\/\/ipstatic\.net\/photos\/(?:[\w-]+\/)*[\w-]+\.(?:jpe?g|png|webp|gif)(?:\?[^#]*)?$/i.test(m.url)) return null;
+    const options = {url:m.url};
+    if (sender.tab.incognito && globalThis.browser) options.incognito = true;
+    await api.downloads.download(options);
+    return true;
+  }
+  if (!valid(m.account)) return null;
 
   // A second request after username resolution shares the same global rate limit.
   if (m.op === 'continue') {
     if (Object.keys(m).length !== 3) return null;
-    const store = api.storage.session;
-    const {nextStart = 0} = await store.get('nextStart');
-    const now = Date.now();
-    if (nextStart > now) return {wait:nextStart - now};
-    await store.set({nextStart:now+1800});
-    return {start:now};
+    return reserve(Date.now());
   }
   const claim = m.op === 'claim';
   const write = m.op === 'observe';
@@ -41,11 +58,8 @@ async function handle(m, sender) {
     const known = fresh.find(matches);
     if (known) return {state:known.state, expires:known.expires};
     // Store an inconclusive result first to suppress duplicate checks across tabs.
-    const {nextStart = 0} = await store.get('nextStart');
-    if (nextStart > now) return {wait:nextStart - now};
     fresh.push({scope, name:m.name, time:now, state:'unknown', expires:now+lifetime('unknown')});
-    await store.set({records:fresh.slice(-500), nextStart:now+1800});
-    return {start:now};
+    return reserve(now, {records:fresh.slice(-500)});
   }
   if (write) {
     const index = fresh.findIndex(matches);
